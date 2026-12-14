@@ -88,4 +88,6 @@ Memories you have seen have changed since:
 
 After compaction or `/clear`, the host injects everything again. A resumed session gets only the notice.
 
-Sessions unseen for 30 days may be pruned with their events; the counters on memories stay.
+A session is seen (`seen_at`) when it starts, at each of its events, and when its `checked_rev` advances.
+Whenever a session starts, sessions unseen for 30 days are deleted with their events; the counters on
+memories stay.

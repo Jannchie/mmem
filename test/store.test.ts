@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, test } from "node:test"
 
 import { locate, visiblePaths, workspaceKey } from "../src/location.ts"
@@ -243,4 +244,28 @@ test("showing and recalling are counted and listed per session", () => {
     [["s", 1, 1]],
   )
   assert.equal(store.stats().totals.live, 1)
+})
+
+test("sessions unseen for 30 days go with their events when another starts; the counters stay", () => {
+  const here = locate({})
+  const memory = store.remember(here, { text: "kept" }).memory
+  session("old", here).start()
+  session("recent", here).start()
+  const raw = new DatabaseSync(db)
+  raw
+    .prepare("UPDATE sessions SET seen_at = ? WHERE id = 'old'")
+    .run(new Date(Date.now() - 31 * 86_400_000).toISOString())
+  raw.close()
+
+  session("new", here).start()
+  assert.deepEqual(
+    store
+      .sessions()
+      .map((row) => row.id)
+      .sort(),
+    ["new", "recent"],
+  )
+  assert.deepEqual(store.sessionEvents("old"), [])
+  assert.equal(store.sessionEvents("recent").length, 1)
+  assert.equal(store.get(memory.id)!.shownCount, 3)
 })

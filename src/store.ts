@@ -58,6 +58,9 @@ export class MemoryError extends Error {}
 
 const SCHEMA_VERSION = 1
 
+/** A session unseen for this many days is dropped, with its events, when another one starts. */
+const SESSION_DAYS = 30
+
 export function databasePath(options: StoreOptions = {}): string {
   if (options.db !== undefined) return resolve(options.db)
   if (options.home === undefined && process.env.MMEM_DB) return resolve(process.env.MMEM_DB)
@@ -113,10 +116,17 @@ export class Store {
 
   /**
    * A session starts at `location`: everything it sees, recorded as shown to it, with the session marked
-   * as having seen the database as it is now.
+   * as having seen the database as it is now. Starting is the one write every session makes, so it is
+   * also where the event log is kept from growing: sessions long unseen go, with their events.
    */
   startSession(session: string, location: Location): Memory[] {
     return this.transaction(() => {
+      const before = new Date(Date.now() - SESSION_DAYS * 86_400_000).toISOString()
+      this.sql("DELETE FROM memory_events WHERE session IN (SELECT id FROM sessions WHERE seen_at < ?)").run(
+        before,
+      )
+      this.sql("DELETE FROM sessions WHERE seen_at < ?").run(before)
+
       const memories = this.visible(location)
       const rev = this.rev()
       this.record(session, memories, "shown", rev)
