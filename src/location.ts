@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs"
+import { readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 
@@ -90,8 +90,16 @@ export function workspaceKey(cwd: string, home: string = homedir()): string | un
   return samePath(root, home) ? undefined : safeName(basename(root))
 }
 
+/** One directory, however written: links, 8.3 names and case resolved where the disk can say. */
 function samePath(a: string, b: string): boolean {
-  return resolve(a).toLowerCase() === resolve(b).toLowerCase()
+  const real = (path: string) => {
+    try {
+      return realpathSync.native(path)
+    } catch {
+      return resolve(path)
+    }
+  }
+  return real(a).toLowerCase() === real(b).toLowerCase()
 }
 
 /** Lowercased, with whitespace, path separators and characters file systems refuse turned into `-`. */
