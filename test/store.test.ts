@@ -183,6 +183,23 @@ test("a session runs the model's tool calls and answers in text", () => {
   assert.deepEqual(s.call("dance"), { text: "Unknown tool: dance", isError: true })
 })
 
+test("a refused tool call still tells the session what changed", () => {
+  const here = locate({})
+  const old = store.remember(here, { text: "tests run with jest" }).memory
+  const s = session("s", here)
+  s.start()
+  const next = store.remember(here, { text: "tests run with vitest", replaces: old.id }).memory
+
+  // The notice is given once: lost here, the model would never learn why its id stopped working.
+  const refused = s.call("forget", { id: old.id })
+  assert.equal(refused.isError, true)
+  assert.match(
+    refused.text,
+    new RegExp(`^<mmem-update>[^]*${next.id}[^]*</mmem-update>\n\nNo live memory \\[${old.id}\\]`),
+  )
+  assert.equal(s.update(), undefined)
+})
+
 test("purge deletes the text, its search entry and its events", () => {
   const here = locate({})
   const memory = store.remember(here, { text: "secret thing to delete" }).memory

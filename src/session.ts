@@ -94,17 +94,17 @@ export class Session {
   }
 
   /**
-   * Runs one of `TOOLS` for the model and answers in text. A pending notice comes first, so the model
-   * never acts on what has ended unawares.
+   * Runs one of `TOOLS` for the model and answers in text. A pending notice comes first, also before a
+   * refusal, so the model never acts on what has ended unawares.
    */
   call(name: string, args: Record<string, unknown> = {}): { text: string; isError: boolean } {
+    const update = this.update()
+    const prefix = update === undefined ? "" : `${update}\n\n`
     try {
-      const update = this.update()
-      const prefix = update === undefined ? "" : `${update}\n\n`
       return { text: `${prefix}${this.run(name, args)}`, isError: false }
     } catch (error) {
       if (!(error instanceof MemoryError)) throw error
-      return { text: error.message, isError: true }
+      return { text: `${prefix}${error.message}`, isError: true }
     }
   }
 
