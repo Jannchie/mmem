@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue"
 
-import { api, rev, type Stats } from "./api"
+import { api, rev, type Stats, titleOf } from "./api"
 
 const stats = ref<Stats>()
 watch(rev, async () => (stats.value = await api.stats()), { immediate: true })
@@ -63,7 +63,7 @@ const tiles = computed(() => [
             :key="row.id"
             class="flex gap-3 text-sm py-1 border-b hairline"
           >
-            <span class="flex-1 min-w-0 truncate" :title="row.text">{{ row.text }}</span>
+            <span class="flex-1 min-w-0 truncate" :title="row.text">{{ titleOf(row.text) }}</span>
             <span class="tabular-nums">{{ row.recallCount }}</span>
           </div>
         </section>

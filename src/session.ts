@@ -1,7 +1,8 @@
 import { text } from "./host.ts"
 import { type Location } from "./location.ts"
-import { renderChanges, renderContext, renderGrouped, renderMemory } from "./render.ts"
-import { MemoryError, type Store } from "./store.ts"
+import { renderChanges, renderContext, renderGrouped, renderMemory, renderWhole } from "./render.ts"
+import { type Limits, MemoryError, type Store } from "./store.ts"
+import { listed } from "./title.ts"
 
 export { TOOLS } from "./tools.ts"
 
@@ -16,21 +17,23 @@ export class Session {
   readonly location: Location
   private readonly store: Store
   private readonly source: string | undefined
+  private readonly limits: Limits
 
-  constructor(store: Store, options: { id: string; location: Location; source?: string }) {
+  constructor(store: Store, options: { id: string; location: Location; source?: string } & Limits) {
     this.store = store
     this.id = options.id
     this.location = options.location
     this.source = options.source
+    this.limits = { mapChars: options.mapChars, hereChars: options.hereChars }
   }
 
   /**
-   * How to use the memory and everything the session sees, for the model's context. At the start, and
-   * again whenever the context was lost: after a clear or a compaction.
+   * How to use the memory, the titles of everything the session sees, and a map of the rest of its space,
+   * for the model's context. At the start, and again whenever the context was lost: after a clear or a
+   * compaction.
    */
   start(note?: string): string {
-    const memories = this.store.startSession(this.id, this.location)
-    return renderContext(this.location, memories, note, this.store.elsewhere(this.location))
+    return renderContext(this.location, this.store.startSession(this.id, this.location, this.limits), note)
   }
 
   /**
@@ -87,15 +90,7 @@ export class Session {
 
   private run(name: string, args: Record<string, unknown>): string {
     const { store, location, id: session, source } = this
-    if (name === "recall") {
-      const memories = store.recall(location, {
-        query: text(args.query),
-        ended: args.ended === true,
-        path: text(args.path),
-        session,
-      })
-      return memories.length === 0 ? "No memories found." : renderGrouped(memories)
-    }
+    if (name === "recall") return this.recall(args)
     if (name === "remember") {
       const result = store.remember(location, {
         text: String(args.text ?? ""),
@@ -108,19 +103,41 @@ export class Session {
         `${result.duplicate ? "Already remembered" : `Saved at ${result.memory.path}`}: ${renderMemory(result.memory)}`,
       ]
       if (result.replaced !== undefined)
-        lines.push(`It replaces [${result.replaced.id}] ${result.replaced.text}`)
+        lines.push(`It replaces [${result.replaced.id}] ${listed(result.replaced.text)}`)
       if (result.similar.length > 0)
         lines.push(
           "",
-          "Similar memories; replace or forget any this one makes outdated:",
-          ...result.similar.map((memory) => `- ${renderMemory(memory)}`),
+          "Similar memories. Replace or forget one of yours that this makes outdated; one on another path saying the same means the point holds beyond here, and belongs in a memory saved with global.",
+          ...result.similar.map((memory) => `- ${memory.path}: ${renderMemory(memory)}`),
         )
       return lines.join("\n")
     }
     if (name === "forget") {
       const [memory] = store.forget([String(args.id ?? "")], { location, session })
-      return `Forgot [${memory!.id}] ${memory!.text}`
+      return `Forgot [${memory!.id}] ${listed(memory!.text)}`
     }
     throw new MemoryError(`Unknown tool: ${name}`)
+  }
+
+  /** One memory in full by `id`; a search of the space by `query`; otherwise a page of titles. */
+  private recall(args: Record<string, unknown>): string {
+    const { store, location, id: session } = this
+    const path = text(args.path)
+    const ended = args.ended === true
+    const id = text(args.id)
+    if (id !== undefined) return renderWhole(store.read(location, id, session))
+
+    const query = text(args.query)
+    if (query !== undefined) {
+      const { memories, terms, scope } = store.search(location, { query, path, ended, session })
+      if (memories.length > 0) return renderGrouped(memories)
+      const where = scope === location.space ? `all of ${scope}` : `${scope} and below`
+      const wider = scope === location.space ? "" : " Leave out path to search the whole space."
+      return `No memories hold any of: ${terms.join(", ")} (searched ${where}). Try other words for it, in each language it may be written in.${wider}`
+    }
+
+    const { memories, next } = store.page(location, { path, ended, cursor: text(args.cursor), session })
+    if (memories.length === 0) return "No memories found."
+    return `${renderGrouped(memories)}${next === undefined ? "" : `\n\nnext: ${next}`}`
   }
 }

@@ -4,25 +4,26 @@ import { parseArgs } from "node:util"
 
 import { fromHook, processSession } from "./host.ts"
 import { locate } from "./location.ts"
-import { renderContext, renderGrouped } from "./render.ts"
+import { renderContext, renderExport, renderGrouped } from "./render.ts"
 import { Session } from "./session.ts"
 import { databasePath, Store } from "./store.ts"
+import { listed, searchTerms } from "./title.ts"
 
 const HELP = `mmem: memory shared by your agents
 
   mmem init             create the database
-  mmem show             print what a session starting here sees
+  mmem show             print what a session starting here is given
+  mmem search <words>   search the space as recall does (--path <p> to narrow, --ended)
   mmem hook             for a SessionStart hook: the memory (on resume, only what changed)
   mmem hook --turn      for a UserPromptSubmit hook: what this session has seen that changed, else nothing
   mmem mcp              run the MCP server (tools: recall, remember, forget)
   mmem ui               open the memory manager in the browser (--port <n>, --no-open)
-  mmem export           every live memory in the space, as Markdown (--ended to include ended ones)
+  mmem export           every live memory in the space, whole, as Markdown (--ended for ended ones too)
   mmem stats            counts per path and writer, most recalled
   mmem purge <id>...    delete memories for good
   mmem update           install the latest release (--check to only look)
   mmem import [claude|codex]
-                        bring in Claude Code and Codex memories (--dry-run to only list, --full for
-                        Claude memories' whole bodies, not just their descriptions)
+                        bring in Claude Code and Codex memories (--dry-run to only list)
 
 Options:
   --space <path>        the space (or MMEM_SPACE); default "default"
@@ -30,7 +31,8 @@ Options:
   --json                hook: wrap the output as hookSpecificOutput.additionalContext
   --no-instructions     mcp: leave the memory out of the server's instructions
 
-Database: MMEM_DB, default ~/.mmem/memory.db`
+Database: MMEM_DB, default ~/.mmem/memory.db
+Room for the map of other paths in a briefing: MMEM_MAP_CHARS characters, default 12000`
 
 let parsed
 try {
@@ -47,7 +49,7 @@ try {
       ended: { type: "boolean" },
       "dry-run": { type: "boolean" },
       check: { type: "boolean" },
-      full: { type: "boolean" },
+      path: { type: "string" },
       help: { type: "boolean", short: "h" },
       version: { type: "boolean", short: "v" },
     },
@@ -86,7 +88,28 @@ else
     case "show":
       withStore((store) => {
         const location = locate({ space, persona, cwd: process.cwd() })
-        console.log(renderContext(location, store.visible(location), undefined, store.elsewhere(location)))
+        console.log(renderContext(location, store.briefing(location)))
+      })
+      break
+    case "search":
+      withStore((store) => {
+        const query = rest.join(" ")
+        const location = locate({ space, persona, cwd: process.cwd() })
+        if (searchTerms(query).length === 0) {
+          console.error("Search for what? mmem search <words> [--path <path>] [--ended]")
+          process.exitCode = 1
+          return
+        }
+        const { memories, terms, scope } = store.search(location, {
+          query,
+          path: flags.path,
+          ended: flags.ended,
+        })
+        console.log(
+          memories.length === 0
+            ? `No memories hold any of: ${terms.join(", ")} (searched ${scope === location.space ? `all of ${scope}` : `${scope} and below`}).`
+            : renderGrouped(memories),
+        )
       })
       break
     case "hook":
@@ -116,7 +139,7 @@ else
       withStore((store) => {
         const below = locate({ space }).space
         const memories = store.list({ below, ended: flags.ended, limit: Number.MAX_SAFE_INTEGER })
-        console.log(memories.length === 0 ? "(no memories)" : renderGrouped(memories.reverse()))
+        console.log(memories.length === 0 ? "(no memories)" : renderExport(memories))
       })
       break
     case "stats":
@@ -151,8 +174,7 @@ async function hook() {
     const location = locate({ space, persona, cwd: input.cwd ?? process.cwd() })
     if (input.session === undefined) {
       // Run by hand: nobody to keep track of, so the same as `mmem show`.
-      if (!flags.turn)
-        out = renderContext(location, store.visible(location), undefined, store.elsewhere(location))
+      if (!flags.turn) out = renderContext(location, store.briefing(location))
     } else {
       const session = new Session(store, { id: input.session, location })
       // A resumed session still holds what it was shown: tell it only what changed, keeping history
@@ -178,7 +200,7 @@ async function importCommand() {
     process.exitCode = 1
     return
   }
-  const options = { space, full: flags.full }
+  const options = { space }
   const found = [
     ...(from === "codex" ? [] : findClaude(options)),
     ...(from === "claude" ? [] : findCodex(options)),
@@ -211,7 +233,11 @@ function formatStats(stats: ReturnType<Store["stats"]>): string {
     ...stats.sources.map((source) => row(source.n, source.source)),
     ...(stats.mostRecalled.length === 0
       ? []
-      : ["", "Most recalled:", ...stats.mostRecalled.map((m) => row(m.recallCount, `[${m.id}] ${m.text}`))]),
+      : [
+          "",
+          "Most recalled:",
+          ...stats.mostRecalled.map((m) => row(m.recallCount, `[${m.id}] ${listed(m.text)}`)),
+        ]),
   ].join("\n")
 }
 

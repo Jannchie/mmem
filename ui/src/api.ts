@@ -3,6 +3,7 @@ import { ref } from "vue"
 import type { EventKind, Memory, Store } from "../../src/store.ts"
 
 export type { EventKind, Memory }
+export { bodyLines, titleOf } from "../../src/title.ts"
 export type TreeRow = ReturnType<Store["tree"]>[number]
 export type MemoryDetail = ReturnType<Store["history"]>
 export type SessionRow = ReturnType<Store["sessions"]>[number]

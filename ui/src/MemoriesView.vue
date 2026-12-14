@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue"
 
-import { api, type Memory, rev, type TreeRow } from "./api"
+import { api, bodyLines, type Memory, rev, titleOf, type TreeRow } from "./api"
 import MemoryDetail from "./MemoryDetail.vue"
 
 type Node = { path: string; name: string; depth: number; live: number; ended: number }
@@ -98,7 +98,7 @@ async function showPreview() {
 function startBulk(kind: "move" | "merge") {
   bulk.value = kind
   bulkPath.value = path.value || selection.value[0]?.path || "default"
-  bulkText.value = selection.value.map((memory) => memory.text).join(" ")
+  bulkText.value = selection.value.map((memory) => memory.text).join("\n")
 }
 
 // Each write moves the revision, and the list reloads from that; here only the selection is cleared.
@@ -241,7 +241,12 @@ async function purgeSelected() {
               </td>
               <td class="py-2 font-mono text-xs muted pt-2.5">{{ memory.id }}</td>
               <td class="py-2 pr-4">
-                <div :class="memory.endedAt && 'line-through'">{{ memory.text }}</div>
+                <div :class="memory.endedAt && 'line-through'">
+                  {{ titleOf(memory.text)
+                  }}<span v-if="bodyLines(memory.text) > 0" class="muted text-xs tabular-nums ml-1.5"
+                    >+{{ bodyLines(memory.text) }} lines</span
+                  >
+                </div>
                 <div v-if="memory.path !== path" class="font-mono text-xs muted mt-0.5">
                   {{ memory.path }}
                 </div>

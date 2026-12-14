@@ -6,17 +6,30 @@ export const TOOLS = [
     name: "recall",
     title: "Recall",
     description:
-      "Search long-term memory: where you are by default, or another path in this space with path. Without a query, list every memory there. Pass ended: true to include memories that were replaced or forgotten.",
+      "Read long-term memory. With query: search the whole space, best matches first, titles only. With id: open one memory and read all of it. With neither: list the titles where you are (your path and the ones above), most recent first, 50 a page.",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Words to look for. Leave out to list everything." },
-        ended: { type: "boolean", description: "Include ended memories, to see how something used to be." },
+        query: {
+          type: "string",
+          description:
+            "Keywords separated by spaces. Any of them matches; the more a memory holds, the higher it ranks. Give several ways of saying it, in each language it may be written in: `deploy release 部署 发版`.",
+        },
+        id: {
+          type: "string",
+          description: "Id of one memory, as shown in brackets: returns its whole text, not just the title.",
+        },
         path: {
           type: "string",
           description:
-            "Look somewhere else in this space: a path such as default/other-project (and what is below it), or * for the whole space. Leave out for where you are.",
+            "Narrow a search, or list somewhere else: a path in this space such as default/other-project (and what is below it), or * for the whole space.",
         },
+        cursor: {
+          type: "string",
+          description:
+            "For the next page of a list: the value after `next:` in the page before, with the same path.",
+        },
+        ended: { type: "boolean", description: "Include ended memories, to see how something used to be." },
       },
       additionalProperties: false,
     },
@@ -30,7 +43,11 @@ export const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        text: { type: "string", description: "One point, written so it makes sense on its own later." },
+        text: {
+          type: "string",
+          description:
+            "One point. Line 1 is its title, all that lists and searches show: one sentence that stands on its own, about 100 characters, with the nouns someone will search for; a rule or preference states the rule itself. Good: `Format with oxfmt, never prettier, in every project`. Bad: `Formatting notes`. Details, if any, from line 2 on, as long as needed.",
+        },
         global: {
           type: "boolean",
           description:

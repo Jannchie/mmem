@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue"
 
-import { ago, api, type EventKind, type MemoryDetail, rev } from "./api"
+import { ago, api, type EventKind, type MemoryDetail, rev, titleOf } from "./api"
 
 const props = defineProps<{ id: string }>()
 const emit = defineEmits<{ close: []; open: [id: string] }>()
@@ -38,8 +38,9 @@ async function purge() {
 }
 
 const KIND: Record<EventKind, string> = {
-  shown: "shown at start",
-  recalled: "recalled",
+  shown: "listed",
+  recalled: "found by a search",
+  opened: "opened",
   similar: "shown as similar",
   notified: "shown in an update",
   written: "written",
@@ -65,7 +66,7 @@ const KIND: Record<EventKind, string> = {
       <form class="flex flex-col gap-2" @submit.prevent="save">
         <textarea
           v-model="text"
-          rows="4"
+          :rows="Math.min(24, Math.max(4, text.split('\n').length + 1))"
           class="field h-auto py-2 leading-relaxed"
           :disabled="!!detail.memory.endedAt"
         />
@@ -105,7 +106,7 @@ const KIND: Record<EventKind, string> = {
           <div class="text-xs muted">
             Replaced by <span class="font-mono">{{ detail.replacedBy.id }}</span>
           </div>
-          <div>{{ detail.replacedBy.text }}</div>
+          <div>{{ titleOf(detail.replacedBy.text) }}</div>
         </button>
         <div v-else-if="detail.memory.endedBy === 'forget'" class="text-xs muted mb-1.5">
           Forgotten, not replaced.
@@ -119,7 +120,7 @@ const KIND: Record<EventKind, string> = {
           <div class="text-xs muted">
             Replaces <span class="font-mono">{{ old.id }}</span> · {{ old.createdAt }}
           </div>
-          <div class="line-through muted">{{ old.text }}</div>
+          <div class="line-through muted">{{ titleOf(old.text) }}</div>
         </button>
       </section>
 

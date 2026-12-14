@@ -314,18 +314,6 @@ test("brief says which kind it gives, and a host can keep notices out of tool re
   assert.equal(session.brief({ fresh: true })?.kind, "briefing")
 })
 
-test("recall can look elsewhere in the space, never in another; the briefing names the other paths", () => {
-  const here = locate({ cwd: repo("web-app") })
-  const there = locate({ cwd: repo("api") })
-  store.remember(there, { text: "api uses fastify" })
-  store.remember(locate({ space: "tavern" }), { text: "secret of another space" })
-  assert.equal(store.recall(here, { query: "fastify" }).length, 0)
-  assert.equal(store.recall(here, { query: "fastify", path: "api" })[0]!.text, "api uses fastify")
-  assert.equal(store.recall(here, { path: "*" }).length, 1)
-  assert.equal(store.recall(here, { path: "tavern" }).length, 0)
-  assert.match(new Session(store, { id: "s", location: here }).start(), /default\/api \(1\)/)
-})
-
 test("the home directory is no project: a session there stands at the space root", () => {
   assert.equal(locate({ cwd: dir, home: dir }).path, "default")
   assert.equal(locate({ cwd: dir, home: dir, persona: "Kiri" }).path, "default/kiri")

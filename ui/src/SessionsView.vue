@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue"
 
-import { ago, api, type EventKind, rev, type SessionEvent, type SessionRow } from "./api"
+import { ago, api, type EventKind, rev, type SessionEvent, type SessionRow, titleOf } from "./api"
 
 const sessions = ref<SessionRow[]>([])
 const open = ref<string>()
@@ -17,6 +17,7 @@ watch(open, () => void load())
 const KIND: Record<EventKind, string> = {
   shown: "shown",
   recalled: "recalled",
+  opened: "opened",
   similar: "similar",
   notified: "update",
   written: "wrote",
@@ -73,7 +74,9 @@ const KIND: Record<EventKind, string> = {
         <li v-for="(event, index) in events" :key="index" class="flex gap-3">
           <span class="w-16 shrink-0 muted">{{ KIND[event.kind] }}</span>
           <div class="min-w-0">
-            <div :class="event.endedAt && 'line-through muted'">{{ event.text ?? "(deleted)" }}</div>
+            <div :class="event.endedAt && 'line-through muted'">
+              {{ event.text == null ? "(deleted)" : titleOf(event.text) }}
+            </div>
             <div class="font-mono text-xs muted">{{ event.memoryId }} · {{ event.path }}</div>
           </div>
         </li>

@@ -5,10 +5,13 @@ import { dirname, join, resolve } from "node:path"
 import type { DatabaseSync, StatementSync } from "node:sqlite"
 
 import { type Location, normalizePath, visiblePaths } from "./location.ts"
+import { hereLine, hereMore, mapHeader, mapLine, mapMore, mapMorePaths } from "./render.ts"
+import { firstLine, searchTerms } from "./title.ts"
 
 export type Memory = {
   id: string
   path: string
+  /** The title on the first line, then any detail. */
   text: string
   /** `YYYY-MM-DD`, local. */
   createdAt: string
@@ -22,10 +25,24 @@ export type Memory = {
 }
 
 /** What happened to a memory, as seen from one session. */
-export type EventKind = "shown" | "recalled" | "similar" | "notified" | "written" | "replaced" | "forgotten"
+export type EventKind =
+  | "shown"
+  | "recalled"
+  | "opened"
+  | "similar"
+  | "notified"
+  | "written"
+  | "replaced"
+  | "forgotten"
 
-/** Kinds after which the model has the memory's text in its context. */
-const SEEN: EventKind[] = ["shown", "recalled", "similar", "notified", "written"]
+/** Kinds after which the model has the memory's title in its context. */
+const SEEN: EventKind[] = ["shown", "recalled", "opened", "similar", "notified", "written"]
+
+/** Kinds after which it has all of the memory, not only the title. */
+const READ_WHOLE: EventKind[] = ["opened", "written"]
+
+/** Kinds that count as a use of the memory: it was opened, or came among the best matches of a search. */
+const USED: EventKind[] = ["recalled", "opened"]
 
 export type Change = {
   memory: Memory
@@ -33,12 +50,31 @@ export type Change = {
   replacement?: Memory
 }
 
+/** What a session is given at its start, already cut to size. */
+export type Briefing = {
+  /** The session's own path and its ancestors, root first: their memories, most relevant first. */
+  here: { path: string; memories: Memory[] }[]
+  /** How many memories of `here` were left out for room. */
+  moreHere: number
+  /** The other paths of the space, most recently active first, with a few memories each. */
+  elsewhere: { path: string; live: number; memories: Memory[]; more: number }[]
+  /** How many paths were left out of `elsewhere` for room. */
+  morePaths: number
+}
+
+export type Limits = {
+  /** Characters the map of other paths may take. Default `MMEM_MAP_CHARS`, then 12,000; 0 for no map. */
+  mapChars?: number
+  /** Characters the titles of the session's own paths may take. Default 40,000. */
+  hereChars?: number
+}
+
 export type Filter = {
   /** Only these exact paths. */
   paths?: string[]
   /** Only this path and the paths below it. */
   below?: string
-  /** Words to search for: full-text for three characters or more, substring for shorter ones. */
+  /** Words to search for: any of them matches, and the more a memory matches the higher it ranks. */
   query?: string
   /** Include ended memories. */
   ended?: boolean
@@ -47,7 +83,7 @@ export type Filter = {
   limit?: number
 }
 
-export type StoreOptions = {
+export type StoreOptions = Limits & {
   /** The database file. Defaults to `MMEM_DB`, then `~/.mmem/memory.db`. */
   db?: string
   /** Home directory for the default location. */
@@ -56,7 +92,34 @@ export type StoreOptions = {
 
 export class MemoryError extends Error {}
 
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
+
+const MAP_CHARS = 12_000
+const HERE_CHARS = 40_000
+
+/** How many memories a search gives, and a page of a list. */
+const SEARCH_LIMIT = 20
+const PAGE = 50
+
+/** How many of a search's results count as recalled: the ones a model most likely read for an answer. */
+const RECALLED = 5
+
+/** Of each other path, the map shows this many of the most recent memories and of the most recalled. */
+const MAP_RECENT = 3
+const MAP_RECALLED = 2
+
+/**
+ * A memory is similar to a new one when it holds this much of the weight of the new title's terms. Low on
+ * purpose: in a real memory of 242, the same point written twice in different words scored 0.13 to 0.38,
+ * and the nearest neighbour of half the memories under 0.10.
+ */
+const SIMILAR = 0.12
+
+/**
+ * What "most relevant first" means without a query: the later of when a memory was written and when it
+ * was last recalled. Not rowid: imported memories arrive in file order, whatever their dates.
+ */
+const KEY = "max(m.created_at, coalesce(m.last_recalled_at, ''))"
 
 /** A session unseen for this many days is dropped, with its events, when another one starts. */
 const SESSION_DAYS = 30
@@ -71,6 +134,7 @@ export class Store {
   readonly file: string
   private readonly db: DatabaseSync
   private readonly statements = new Map<string, StatementSync>()
+  private readonly limits: Required<Limits>
 
   /** Opens the database, or returns `undefined` when memory is off (no file) and `create` is not set. */
   static open(options: StoreOptions & { create?: boolean } = {}): Store | undefined {
@@ -79,11 +143,16 @@ export class Store {
       if (options.create !== true) return undefined
       mkdirSync(dirname(file), { recursive: true })
     }
-    return new Store(file)
+    return new Store(file, options)
   }
 
-  private constructor(file: string) {
+  private constructor(file: string, options: Limits) {
     this.file = file
+    // Like MMEM_DB, the environment chooses for every host alike; what the caller passes wins.
+    this.limits = {
+      mapChars: options.mapChars ?? size(process.env.MMEM_MAP_CHARS) ?? MAP_CHARS,
+      hereChars: options.hereChars ?? HERE_CHARS,
+    }
     // Loaded here rather than imported, so importing mmem asks nothing of a runtime without SQLite.
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
     this.db = new DatabaseSync(file, { timeout: 5000 })
@@ -113,21 +182,120 @@ export class Store {
 
   // ---- what models see -------------------------------------------------------------------------
 
-  /** The live memories a session at `location` sees, root path first, oldest first within a path. */
+  /** The live memories a session at `location` sees, root path first, most relevant first within a path. */
   visible(location: Location): Memory[] {
     const paths = visiblePaths(location)
     return this.all(
-      `SELECT * FROM memories WHERE ended_at IS NULL AND path IN (${marks(paths)}) ORDER BY length(path), rowid`,
+      `SELECT m.* FROM memories m WHERE m.ended_at IS NULL AND m.path IN (${marks(paths)})
+       ORDER BY length(m.path), ${KEY} DESC, m.id`,
       ...paths,
     )
   }
 
   /**
-   * A session starts at `location`: everything it sees, recorded as shown to it, with the session marked
-   * as having seen the database as it is now. Starting is the one write every session makes, so it is
-   * also where the event log is kept from growing: sessions long unseen go, with their events.
+   * What a session starting at `location` is given: every title of its own paths, and a map of the rest
+   * of its space, each within its allowance. The same database gives the same briefing.
    */
-  startSession(session: string, location: Location): Memory[] {
+  briefing(location: Location, limits: Limits = {}): Briefing {
+    const hereChars = limits.hereChars ?? this.limits.hereChars
+    const mapChars = limits.mapChars ?? this.limits.mapChars
+    const paths = visiblePaths(location)
+
+    // Its own paths: all of them, or the most relevant that fit, with room kept to say that some are left out.
+    const own = this.visible(location)
+    let kept = own
+    if (sum(own, (memory) => hereLine(memory).length + 1) > hereChars) {
+      let room = hereChars - hereMore(own.length).length - 1
+      const fits = new Set<string>()
+      for (const memory of [...own].sort(byRelevance)) {
+        const cost = hereLine(memory).length + 1
+        if (cost > room) break
+        room -= cost
+        fits.add(memory.id)
+      }
+      kept = own.filter((memory) => fits.has(memory.id))
+    }
+    const here = paths.map((path) => ({ path, memories: kept.filter((memory) => memory.path === path) }))
+
+    return { here, moreHere: own.length - kept.length, ...this.map(location, mapChars) }
+  }
+
+  /**
+   * The other paths of the space, most recently active first. Each offers its most recent memories and its
+   * most recalled; names come first, for at most a quarter of the room, and titles are then dealt out one
+   * to each path in turn, so that every path named shows something before any shows much.
+   */
+  private map(location: Location, chars: number): Pick<Briefing, "elsewhere" | "morePaths"> {
+    const seen = new Set(visiblePaths(location))
+    const others = this.all(
+      "SELECT m.* FROM memories m WHERE m.ended_at IS NULL AND m.path LIKE ? ESCAPE '\\'",
+      `${escapeLike(location.space)}/%`,
+    ).filter((memory) => !seen.has(memory.path))
+    const groups = [...Map.groupBy(others, (memory) => memory.path)].map(([path, memories]) => {
+      const sorted = [...memories].sort(byRelevance)
+      const recent = sorted.slice(0, MAP_RECENT)
+      const recalled = sorted
+        .slice(MAP_RECENT)
+        .filter((memory) => memory.recallCount > 0)
+        .sort((a, b) => b.recallCount - a.recallCount || byRelevance(a, b))
+        .slice(0, MAP_RECALLED)
+      return { path, live: memories.length, active: relevance(sorted[0]!), offered: [...recent, ...recalled] }
+    })
+    groups.sort((a, b) => compare(b.active, a.active) || compare(a.path, b.path))
+    if (chars <= 0) return { elsewhere: [], morePaths: 0 }
+
+    let names = 0
+    let listed = 0
+    for (const group of groups) {
+      const cost = mapHeader(group.path, group.live).length + 1
+      if (names + cost > chars / 4) break
+      names += cost
+      listed++
+    }
+    const morePaths = groups.length - listed
+    let room = chars - names - (morePaths === 0 ? 0 : mapMorePaths(morePaths).length + 1)
+
+    const elsewhere = groups.slice(0, listed).map(({ path, live, offered }) => ({
+      path,
+      live,
+      offered,
+      memories: [] as Memory[],
+      // A path that shows some but not all of its memories also says how many more there are.
+      rest: live > 1 ? mapMore(path, live).length + 1 : 0,
+      full: false,
+    }))
+    for (let turn = 0; turn < MAP_RECENT + MAP_RECALLED; turn++) {
+      for (const entry of elsewhere) {
+        const memory = entry.offered[turn]
+        if (memory === undefined || entry.full) continue
+        let cost = mapLine(memory).length + 1
+        if (turn === 0) cost += entry.rest
+        if (turn + 1 === entry.live) cost -= entry.rest
+        if (cost > room) {
+          entry.full = true
+          continue
+        }
+        room -= cost
+        entry.memories.push(memory)
+      }
+    }
+    return {
+      elsewhere: elsewhere.map(({ path, live, memories }) => ({
+        path,
+        live,
+        memories,
+        more: live - memories.length,
+      })),
+      morePaths,
+    }
+  }
+
+  /**
+   * A session starts at `location`: its briefing, with every memory in it recorded as shown and the session
+   * marked as having seen the database as it is now. Starting is the one write every session makes, so it
+   * is also where the event log is kept from growing: sessions long unseen go, with their events.
+   */
+  startSession(session: string, location: Location, limits: Limits = {}): Briefing {
     return this.transaction(() => {
       const before = new Date(Date.now() - SESSION_DAYS * 86_400_000).toISOString()
       this.sql("DELETE FROM memory_events WHERE session IN (SELECT id FROM sessions WHERE seen_at < ?)").run(
@@ -135,65 +303,112 @@ export class Store {
       )
       this.sql("DELETE FROM sessions WHERE seen_at < ?").run(before)
 
-      const memories = this.visible(location)
+      const briefing = this.briefing(location, limits)
       const rev = this.rev()
-      this.record(session, memories, "shown", rev)
+      const shown = [...briefing.here, ...briefing.elsewhere].flatMap((group) => group.memories)
+      this.record(session, shown, "shown", rev)
       this.seen(session, rev, true)
-      return memories
+      return briefing
     })
   }
 
-  /** Searches what `location` sees, or lists all of it without a query; recorded for the session. */
+  /** One memory of the location's space, whole. For a session it counts as a use of the memory. */
+  read(location: Location, id: string, session?: string): Memory {
+    const memory = this.get(id.trim())
+    if (memory === undefined || !inSpace(memory.path, location.space))
+      throw new MemoryError(`No memory [${id.trim()}] in this space. Use recall with a query to find it.`)
+    if (session !== undefined) this.record(session, [memory], "opened")
+    return memory
+  }
+
   /**
-   * What a session asks for: where it is, by default, or `path` (a path in its space and what is below it,
-   * `*` for the whole space; relative paths are taken from the space).
+   * Searches the location's whole space, or `path` and what is below it. For a session, the best matches
+   * count as recalled and the rest as shown. `terms` are what was looked for and `scope` where.
    */
-  recall(
+  search(
     location: Location,
-    input: { query?: string; ended?: boolean; path?: string; session?: string } = {},
-  ): Memory[] {
-    const query = input.query?.trim() || undefined
-    const below = input.path === undefined ? undefined : this.within(location, input.path)
-    const memories =
-      below === undefined
-        ? query === undefined
-          ? this.visible(location)
-          : this.list({ paths: visiblePaths(location), query, ended: input.ended, limit: 20 })
-        : this.list({ below, query, ended: input.ended, limit: query === undefined ? undefined : 20 })
+    input: { query: string; path?: string; ended?: boolean; session?: string },
+  ): { memories: Memory[]; terms: string[]; scope: string } {
+    const scope = input.path === undefined ? location.space : this.within(location, input.path)
+    const terms = searchTerms(input.query)
+    const memories = this.ranked(this.rows({ below: scope, ended: input.ended }), terms)
+      .slice(0, SEARCH_LIMIT)
+      .map(({ memory }) => memory)
     if (input.session !== undefined)
-      this.record(input.session, memories, query === undefined ? "shown" : "recalled")
-    return memories
+      this.transaction(() => {
+        this.record(input.session!, memories.slice(0, RECALLED), "recalled")
+        this.record(input.session!, memories.slice(RECALLED), "shown")
+      })
+    return { memories, terms, scope }
+  }
+
+  /**
+   * A page of what the location sees (its own path and the ones above), or of `path` and what is below
+   * it, most relevant first. `next` goes back in as `cursor` for the page after; it names the last memory
+   * given, so memories written in between neither repeat a row nor hide one.
+   */
+  page(
+    location: Location,
+    input: { path?: string; ended?: boolean; cursor?: string; session?: string } = {},
+  ): { memories: Memory[]; next?: string } {
+    const where: string[] = []
+    const args: string[] = []
+    if (input.path === undefined) {
+      const paths = visiblePaths(location)
+      where.push(`m.path IN (${marks(paths)})`)
+      args.push(...paths)
+    } else {
+      const below = this.within(location, input.path)
+      where.push("(m.path = ? OR m.path LIKE ? ESCAPE '\\')")
+      args.push(below, `${escapeLike(below)}/%`)
+    }
+    if (input.ended !== true) where.push("m.ended_at IS NULL")
+    if (input.cursor !== undefined) {
+      const [key, id] = fromCursor(input.cursor)
+      where.push(`(${KEY} < ? OR (${KEY} = ? AND m.id > ?))`)
+      args.push(key, key, id)
+    }
+    const rows = this.all(
+      `SELECT m.* FROM memories m WHERE ${where.join(" AND ")} ORDER BY ${KEY} DESC, m.id LIMIT ?`,
+      ...args,
+      PAGE + 1,
+    )
+    const memories = rows.slice(0, PAGE)
+    if (input.session !== undefined) this.record(input.session, memories, "shown")
+    const last = memories.at(-1)
+    return rows.length > PAGE && last !== undefined ? { memories, next: toCursor(last) } : { memories }
   }
 
   /**
    * Saves a memory at the location's path, or at its space with `global`. With `replaces`, that memory
    * ends in the same transaction. The same text live at the same path is returned instead of a copy.
-   * Up to three similar memories come back, for the model to replace or forget.
+   * Up to three memories with a similar title come back, from anywhere in the space: here to replace or
+   * forget, elsewhere as a sign that the point holds beyond this path.
    */
   remember(
     location: Location,
     input: { text: string; global?: boolean; replaces?: string; session?: string; source?: string },
   ): { memory: Memory; duplicate: boolean; replaced?: Memory; similar: Memory[] } {
-    const visible = visiblePaths(location)
     const written = this.write({
       text: input.text,
       path: input.global === true ? location.space : location.path,
       ends: input.replaces === undefined ? [] : [input.replaces],
-      visible,
+      visible: visiblePaths(location),
       source: input.source,
       session: input.session,
     })
     const replaced = written.ended[0]
     if (written.duplicate) return { memory: written.memory, duplicate: true, similar: [] }
 
-    const skip = new Set([written.memory.id, replaced?.id])
-    const similar = this.list({
-      paths: visible,
-      query: similarTerms(written.memory.text).join(" "),
-      limit: 4,
-    })
-      .filter((memory) => !skip.has(memory.id))
+    // Title against title: two memories make the same point when their titles do, not when one's detail
+    // happens to hold the other's words.
+    const terms = searchTerms(firstLine(written.memory.text))
+    const ranked = this.ranked(this.rows({ below: location.space }), terms, true)
+    const own = ranked.find(({ memory }) => memory.id === written.memory.id)?.score ?? 0
+    const similar = ranked
+      .filter(({ memory, score }) => memory.id !== written.memory.id && score >= own * SIMILAR)
       .slice(0, 3)
+      .map(({ memory }) => memory)
     if (input.session !== undefined) this.record(input.session, similar, "similar")
     return { memory: written.memory, duplicate: false, replaced, similar }
   }
@@ -245,7 +460,7 @@ export class Store {
     })
   }
 
-  /** Deletes memories for good: text, search entry and events. */
+  /** Deletes memories for good: text and events. */
   purge(ids: string[]) {
     this.transaction(() => {
       for (const id of ids) {
@@ -265,7 +480,8 @@ export class Store {
 
   /**
    * What ended, since the session last looked, among the memories it has seen and did not end itself.
-   * `undefined` when nothing did; then nothing is written either.
+   * A replacement under the same title is no news to a session that never read past the title, and is
+   * left out. `undefined` when there is nothing to tell; with nothing ended at all, nothing is written.
    */
   changesSince(session: string): Change[] | undefined {
     const row = this.sql(
@@ -287,22 +503,41 @@ export class Store {
         session,
       )
       this.seen(session, current, true)
-      if (ended.length === 0) return undefined
-      const changes = ended.map((memory) => ({ memory, replacement: this.latest(memory) }))
-      const shown = changes.flatMap((change) =>
-        change.replacement === undefined ? [] : [change.replacement],
+      const read = this.sql(
+        `SELECT 1 FROM memory_events WHERE session = ? AND memory_id = ? AND kind IN (${marks(READ_WHOLE)})`,
       )
-      this.record(session, shown, "notified", current)
-      return changes
+      const changes: Change[] = []
+      const standing: Memory[] = []
+      for (const memory of ended) {
+        const replacement = this.latest(memory)
+        if (replacement !== undefined) standing.push(replacement)
+        const sameTitle = replacement !== undefined && firstLine(replacement.text) === firstLine(memory.text)
+        if (sameTitle && read.get(session, memory.id, ...READ_WHOLE) === undefined) continue
+        changes.push({ memory, replacement })
+      }
+      // Told or not, the session now holds the title of what stands in its place: its end is news later.
+      this.record(session, standing, "notified", current)
+      return changes.length === 0 ? undefined : changes
     })
   }
 
   // ---- browsing --------------------------------------------------------------------------------
 
-  /** Memories matching a filter: by relevance with a query, newest first without. */
+  /** Memories matching a filter: by relevance to the query, or most relevant first without one. */
   list(filter: Filter): Memory[] {
+    const limit = filter.limit ?? 1000
+    const rows = this.rows(filter)
+    const terms = searchTerms(filter.query ?? "")
+    if ((filter.query ?? "").trim() === "") return rows.slice(0, limit)
+    return this.ranked(rows, terms)
+      .slice(0, limit)
+      .map(({ memory }) => memory)
+  }
+
+  /** Every memory a filter lets through, most relevant first. */
+  private rows(filter: Omit<Filter, "query" | "limit">): Memory[] {
     const where = ["1 = 1"]
-    const args: (string | number)[] = []
+    const args: string[] = []
     if (filter.paths !== undefined) {
       where.push(`m.path IN (${marks(filter.paths)})`)
       args.push(...filter.paths)
@@ -313,50 +548,42 @@ export class Store {
     }
     if (filter.ended !== true) where.push("m.ended_at IS NULL")
     if (filter.unused === true) where.push("m.recall_count = 0")
-    const limit = filter.limit ?? 1000
-    const terms = [...new Set((filter.query ?? "").split(/\s+/).filter(Boolean))]
-    if (terms.length === 0)
-      return this.all(
-        `SELECT m.* FROM memories m WHERE ${where.join(" AND ")} ORDER BY m.rowid DESC LIMIT ?`,
-        ...args,
-        limit,
-      )
-
-    const long = terms.filter((term) => [...term].length >= 3)
-    const short = terms.filter((term) => [...term].length < 3)
-    const found = new Map<string, Memory>()
-    if (long.length > 0) {
-      const match = long.map((term) => `"${term.replaceAll('"', '""')}"`).join(" OR ")
-      const rows = this.all(
-        `SELECT m.* FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
-         WHERE memories_fts MATCH ? AND ${where.join(" AND ")} ORDER BY bm25(memories_fts) LIMIT ?`,
-        match,
-        ...args,
-        limit,
-      )
-      for (const memory of rows) found.set(memory.id, memory)
-    }
-    if (short.length > 0 && found.size < limit) {
-      const likes = short.map(() => "m.text LIKE ? ESCAPE '\\'").join(" OR ")
-      const rows = this.all(
-        `SELECT m.* FROM memories m WHERE (${likes}) AND ${where.join(" AND ")} ORDER BY m.rowid DESC LIMIT ?`,
-        ...short.map((term) => `%${escapeLike(term)}%`),
-        ...args,
-        limit,
-      )
-      for (const memory of rows) if (!found.has(memory.id)) found.set(memory.id, memory)
-    }
-    return [...found.values()].slice(0, limit)
+    return this.all(
+      `SELECT m.* FROM memories m WHERE ${where.join(" AND ")} ORDER BY ${KEY} DESC, m.id`,
+      ...args,
+    )
   }
 
-  /** Every path holding memories, with how many are live and ended. */
-  /** Paths in the location's space it does not see, with how many live memories each holds. */
-  elsewhere(location: Location): { path: string; live: number }[] {
-    const seen = new Set(visiblePaths(location))
-    return this.tree()
-      .filter((row) => row.live > 0 && !seen.has(row.path))
-      .filter((row) => row.path.startsWith(`${location.space}/`))
-      .map(({ path, live }) => ({ path, live }))
+  /**
+   * The memories holding any of the terms, best first. A term weighs more the fewer memories hold it, and
+   * a memory scores the weights of the terms it holds, twice over for a term in its title: detail is long
+   * and holds many words in passing. Equal scores keep the order given. Every memory is read: at the size
+   * of one person's memory that takes milliseconds and needs no index to keep in step. With `titlesOnly`
+   * the detail is not read at all.
+   */
+  private ranked(
+    memories: Memory[],
+    terms: string[],
+    titlesOnly = false,
+  ): { memory: Memory; score: number }[] {
+    if (terms.length === 0 || memories.length === 0) return []
+    const titles = memories.map((memory) => firstLine(memory.text).toLowerCase())
+    const texts = titlesOnly ? titles : memories.map((memory) => memory.text.toLowerCase())
+    const scores = memories.map(() => 0)
+    for (const term of terms) {
+      const holds = texts.map((text) => text.includes(term))
+      const count = holds.filter(Boolean).length
+      if (count === 0) continue
+      const weight = Math.log(1 + memories.length / count)
+      holds.forEach((held, index) => {
+        if (held) scores[index]! += titles[index]!.includes(term) ? weight * 2 : weight
+      })
+    }
+    return memories
+      .map((memory, index) => ({ memory, score: scores[index]!, index }))
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score || a.index - b.index)
+      .map(({ memory, score }) => ({ memory, score }))
   }
 
   /** A recall path resolved inside the location's space; a session never reads another space. */
@@ -364,11 +591,10 @@ export class Store {
     if (path.trim() === "*") return location.space
     const trimmed = normalizePath(path)
     if (trimmed === "") return location.space
-    return trimmed === location.space || trimmed.startsWith(`${location.space}/`)
-      ? trimmed
-      : `${location.space}/${trimmed}`
+    return inSpace(trimmed, location.space) ? trimmed : `${location.space}/${trimmed}`
   }
 
+  /** Every path holding memories, with how many are live and ended. */
   tree(): { path: string; live: number; ended: number }[] {
     return this.sql(
       "SELECT path, total(ended_at IS NULL) AS live, total(ended_at IS NOT NULL) AS ended FROM memories GROUP BY path ORDER BY path",
@@ -396,7 +622,7 @@ export class Store {
   sessions(limit = 200) {
     return this.sql(
       `SELECT s.id, s.seen_at AS seenAt,
-         total(e.kind = 'shown') AS shown, total(e.kind = 'recalled') AS recalled,
+         total(e.kind = 'shown') AS shown, total(e.kind IN ('recalled', 'opened')) AS recalled,
          total(e.kind = 'written') AS written, total(e.kind IN ('replaced', 'forgotten')) AS ended,
          total(e.kind = 'notified') AS notified
        FROM (SELECT * FROM sessions ORDER BY seen_at DESC LIMIT ?) s
@@ -446,7 +672,7 @@ export class Store {
         "SELECT coalesce(source, '?') AS source, count(*) AS n FROM memories GROUP BY 1 ORDER BY n DESC",
       ).all() as { source: string; n: number }[],
       mostRecalled: this.all(
-        "SELECT * FROM memories WHERE ended_at IS NULL AND recall_count > 0 ORDER BY recall_count DESC LIMIT ?",
+        "SELECT * FROM memories WHERE ended_at IS NULL AND recall_count > 0 ORDER BY recall_count DESC, id LIMIT ?",
         top,
       ),
     }
@@ -467,7 +693,7 @@ export class Store {
     source?: string
     session?: string
   }): { memory: Memory; duplicate: boolean; ended: Memory[] } {
-    const text = input.text.trim()
+    const text = input.text.replace(/\r\n?/g, "\n").trim()
     if (text === "") throw new MemoryError("Nothing to remember: the text is empty.")
     const path = normalizePath(input.path)
     if (path === "") throw new MemoryError("A memory needs a path.")
@@ -504,12 +730,12 @@ export class Store {
       (visible !== undefined && !visible.includes(memory.path))
     )
       throw new MemoryError(
-        `No live memory [${id}] here: it may have changed. Use recall to see the current ones.`,
+        `No live memory [${id}] here: it may have changed, or live on another path. Use recall to see the current ones.`,
       )
     return memory
   }
 
-  /** Notes that `session` now has these memories in front of it, and counts the showing. */
+  /** Notes that `session` now has these memories in front of it, and counts the showing or the use. */
   private record(session: string, memories: Memory[], kind: EventKind, rev?: number) {
     if (memories.length === 0) return
     this.transaction(() => {
@@ -523,7 +749,7 @@ export class Store {
         insert.run(memory.id, session, kind, at, now)
         if (kind === "shown")
           this.sql("UPDATE memories SET shown_count = shown_count + 1 WHERE id = ?").run(memory.id)
-        if (kind === "recalled")
+        if (USED.includes(kind))
           this.sql(
             "UPDATE memories SET recall_count = recall_count + 1, last_recalled_at = ? WHERE id = ?",
           ).run(at, memory.id)
@@ -612,6 +838,18 @@ export class Store {
     if (version > SCHEMA_VERSION)
       throw new MemoryError(`${this.file} was written by a newer mmem (schema ${version}). Update mmem.`)
     if (version === SCHEMA_VERSION) return
+    if (version === 1) {
+      // Schema 1 kept a full-text index. Search reads the memories themselves now, so it goes.
+      this.transaction(() =>
+        this.db.exec(`
+          DROP TRIGGER IF EXISTS memories_fts_insert;
+          DROP TRIGGER IF EXISTS memories_fts_delete;
+          DROP TABLE IF EXISTS memories_fts;
+          PRAGMA user_version = ${SCHEMA_VERSION};
+        `),
+      )
+      return
+    }
     // Persistent in the file: set once, here, outside any transaction.
     this.db.exec("PRAGMA journal_mode = WAL")
     this.transaction(() =>
@@ -635,13 +873,6 @@ export class Store {
         CREATE INDEX memories_live_path ON memories (path) WHERE ended_at IS NULL;
         CREATE INDEX memories_ended_rev ON memories (ended_rev) WHERE ended_rev IS NOT NULL;
         CREATE INDEX memories_ended_by ON memories (ended_by) WHERE ended_by IS NOT NULL;
-        CREATE VIRTUAL TABLE memories_fts USING fts5 (text, content = 'memories', content_rowid = 'rowid', tokenize = 'trigram');
-        CREATE TRIGGER memories_fts_insert AFTER INSERT ON memories BEGIN
-          INSERT INTO memories_fts (rowid, text) VALUES (new.rowid, new.text);
-        END;
-        CREATE TRIGGER memories_fts_delete AFTER DELETE ON memories BEGIN
-          INSERT INTO memories_fts (memories_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
-        END;
         CREATE TABLE memory_events (
           memory_id TEXT NOT NULL,
           session TEXT NOT NULL,
@@ -658,16 +889,49 @@ export class Store {
   }
 }
 
-/** Words of three or more characters, and the trigrams of runs without spaces (Chinese, Japanese). */
-function similarTerms(text: string): string[] {
-  const terms = new Set<string>()
-  for (const word of text.toLowerCase().split(/[\s,.;:!?()[\]{}"'`，。；：！？、（）「」]+/)) {
-    const chars = [...word]
-    if (chars.length < 3) continue
-    if (/^[\x00-\x7f]+$/.test(word)) terms.add(word)
-    else for (let i = 0; i + 3 <= chars.length; i++) terms.add(chars.slice(i, i + 3).join(""))
+/** The later of when a memory was written and when it was last recalled: `KEY`, for a memory in hand. */
+function relevance(memory: Memory): string {
+  const recalled = memory.lastRecalledAt ?? ""
+  return memory.createdAt > recalled ? memory.createdAt : recalled
+}
+
+/** Most relevant first, then by id: the order of `KEY DESC, id`. */
+function byRelevance(a: Memory, b: Memory): number {
+  return compare(relevance(b), relevance(a)) || compare(a.id, b.id)
+}
+
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function inSpace(path: string, space: string): boolean {
+  return path === space || path.startsWith(`${space}/`)
+}
+
+/** A cursor names the last memory of a page by what the list is ordered by. Opaque to the model. */
+function toCursor(memory: Memory): string {
+  return Buffer.from(JSON.stringify([relevance(memory), memory.id])).toString("base64url")
+}
+
+function fromCursor(cursor: string): [key: string, id: string] {
+  try {
+    const value: unknown = JSON.parse(Buffer.from(cursor.trim(), "base64url").toString("utf8"))
+    if (Array.isArray(value) && typeof value[0] === "string" && typeof value[1] === "string")
+      return [value[0], value[1]]
+  } catch {
+    // Not one of ours: said below.
   }
-  return [...terms].slice(0, 24)
+  throw new MemoryError("That cursor is not one recall gave. Leave it out to start from the first page.")
+}
+
+function sum<T>(items: T[], of: (item: T) => number): number {
+  return items.reduce((total, item) => total + of(item), 0)
+}
+
+/** A whole number of characters from the environment, or nothing when it is not one. */
+function size(value: string | undefined): number | undefined {
+  if (value === undefined || !/^\d+$/.test(value.trim())) return undefined
+  return Number(value.trim())
 }
 
 function toMemory(row: Record<string, unknown>): Memory {
