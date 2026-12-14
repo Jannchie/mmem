@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "node:fs"
+import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 
 export const DEFAULT_SPACE = "default"
@@ -17,7 +18,10 @@ export type Location = {
 export type Where = {
   space?: string
   persona?: string
+  /** The working directory. The home directory is no project: a session there stands at the persona or the space. */
   cwd?: string
+  /** The home directory, when it is not the user's own. */
+  home?: string
 }
 
 export function locate(where: Where = {}): Location {
@@ -26,7 +30,8 @@ export function locate(where: Where = {}): Location {
   const persona = where.persona ?? process.env.MMEM_PERSONA
   const segments = [space]
   if (persona?.trim()) segments.push(safeName(persona))
-  if (where.cwd?.trim()) segments.push(workspaceKey(where.cwd))
+  const workspace = where.cwd?.trim() ? workspaceKey(where.cwd, where.home) : undefined
+  if (workspace !== undefined) segments.push(workspace)
   return { space, path: segments.join("/") }
 }
 
@@ -76,9 +81,17 @@ function findProjectRoot(cwd: string): string {
   }
 }
 
-/** The workspace's directory name, made safe as a path segment. */
-export function workspaceKey(cwd: string): string {
-  return safeName(basename(findProjectRoot(cwd)))
+/**
+ * The workspace's directory name, made safe as a path segment; none for the home directory, which is
+ * where a person works on nothing in particular. Two directories of one name are one workspace.
+ */
+export function workspaceKey(cwd: string, home: string = homedir()): string | undefined {
+  const root = findProjectRoot(cwd)
+  return samePath(root, home) ? undefined : safeName(basename(root))
+}
+
+function samePath(a: string, b: string): boolean {
+  return resolve(a).toLowerCase() === resolve(b).toLowerCase()
 }
 
 /** Lowercased, with whitespace, path separators and characters file systems refuse turned into `-`. */

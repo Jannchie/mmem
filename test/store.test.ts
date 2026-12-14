@@ -325,3 +325,10 @@ test("recall can look elsewhere in the space, never in another; the briefing nam
   assert.equal(store.recall(here, { path: "tavern" }).length, 0)
   assert.match(new Session(store, { id: "s", location: here }).start(), /default\/api \(1\)/)
 })
+
+test("the home directory is no project: a session there stands at the space root", () => {
+  assert.equal(locate({ cwd: dir, home: dir }).path, "default")
+  assert.equal(locate({ cwd: dir, home: dir, persona: "Kiri" }).path, "default/kiri")
+  assert.equal(locate({ cwd: repo("app"), home: dir }).path, "default/app")
+  assert.equal(workspaceKey(dir, dir), undefined)
+})
