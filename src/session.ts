@@ -99,19 +99,34 @@ export class Session {
   }
 
   /**
-   * For a resumed conversation: only what changed, as it still holds what it was shown. A conversation
-   * mmem has no record of (pruned, or older than mmem) gets everything, as if it were starting.
+   * What to tell the model before a turn, and which kind it is: everything when the host says the model
+   * no longer holds it (`fresh`: a new, cleared or compacted context) or mmem has no record of the
+   * conversation; otherwise only what changed, or `undefined` when nothing did.
    */
+  brief(
+    options: { fresh?: boolean; note?: string } = {},
+  ): { kind: "briefing" | "changes"; text: string } | undefined {
+    if (options.fresh === true || !this.known) return { kind: "briefing", text: this.start(options.note) }
+    const text = this.update()
+    return text === undefined ? undefined : { kind: "changes", text }
+  }
+
+  /** For a resumed conversation: `brief()`'s text. */
   resume(note?: string): string | undefined {
-    return this.known ? this.update() : this.start(note)
+    return this.brief({ note })?.text
   }
 
   /**
    * Runs one of `TOOLS` for the model and answers in text. A pending notice comes first, also before a
-   * refusal, so the model never acts on what has ended unawares.
+   * refusal, so the model never acts on what has ended unawares. A host that delivers notices itself
+   * before every turn passes `notices: false`, so they reach the model one way only.
    */
-  call(name: string, args: Record<string, unknown> = {}): { text: string; isError: boolean } {
-    const update = this.update()
+  call(
+    name: string,
+    args: Record<string, unknown> = {},
+    options: { notices?: boolean } = {},
+  ): { text: string; isError: boolean } {
+    const update = options.notices === false ? undefined : this.update()
     const prefix = update === undefined ? "" : `${update}\n\n`
     try {
       return { text: `${prefix}${this.run(name, args)}`, isError: false }

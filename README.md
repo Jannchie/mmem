@@ -80,11 +80,12 @@ const memory = new Session(store, {
   source: "my-app",
 })
 
-systemPrompt += memory.start() // at the start, and again after the context was cleared or compacted
-const notice = memory.update() // before each turn; undefined unless something it saw has changed
+// Before each turn: everything (kind "briefing") when the context is new, cleared or compacted, or
+// only what changed (kind "changes"), or undefined when nothing it saw has changed. Append it.
+const brief = memory.brief({ fresh: contextIsNew })
 
 // Give the model TOOLS (recall, remember, forget: name, description, inputSchema), then run its calls:
-const { text, isError } = memory.call(name, args)
+const { text, isError } = memory.call(name, args) // { notices: false } if you deliver brief() every turn
 ```
 
 `Store` itself is for managing memory rather than using it: `list`, `supersede`, `move`, `forget`,

@@ -299,3 +299,17 @@ test("a database that cannot be opened is not left locked", () => {
   assert.throws(() => Store.open({ db: file }))
   rmSync(file) // fails on Windows while a handle stays open
 })
+
+test("brief says which kind it gives, and a host can keep notices out of tool results", () => {
+  const here = locate({})
+  const old = store.remember(here, { text: "old fact" }).memory
+  const session = new Session(store, { id: "briefed", location: here })
+  assert.equal(session.brief()?.kind, "briefing")
+  assert.equal(session.brief(), undefined)
+  store.remember(here, { text: "new fact", replaces: old.id, session: "someone-else" })
+  assert.doesNotMatch(session.call("recall", {}, { notices: false }).text, /mmem-update/)
+  const changes = session.brief()
+  assert.equal(changes?.kind, "changes")
+  assert.match(changes!.text, /new fact/)
+  assert.equal(session.brief({ fresh: true })?.kind, "briefing")
+})
