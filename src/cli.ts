@@ -19,6 +19,9 @@ const HELP = `mmem: memory shared by your agents
   mmem export           every live memory in the space, as Markdown (--ended to include ended ones)
   mmem stats            counts per path and writer, most recalled
   mmem purge <id>...    delete memories for good
+  mmem import [claude|codex]
+                        bring in Claude Code and Codex memories (--dry-run to only list, --full for
+                        Claude memories' whole bodies, not just their descriptions)
 
 Options:
   --space <path>        the space (or MMEM_SPACE); default "default"
@@ -41,6 +44,8 @@ try {
       "no-open": { type: "boolean" },
       port: { type: "string" },
       ended: { type: "boolean" },
+      "dry-run": { type: "boolean" },
+      full: { type: "boolean" },
       help: { type: "boolean", short: "h" },
       version: { type: "boolean", short: "v" },
     },
@@ -124,6 +129,9 @@ else
         console.log(`Purged ${rest.map((id) => `[${id}]`).join(" ")}.`)
       })
       break
+    case "import":
+      await importCommand()
+      break
     default:
       console.error(`Unknown command: ${command}\n\n${HELP}`)
       process.exitCode = 1
@@ -155,6 +163,34 @@ async function hook() {
       ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: out } })
       : `${out}\n`,
   )
+}
+
+async function importCommand() {
+  const { findClaude, findCodex, importFound } = await import("./import.ts")
+  const from = rest[0] ?? "all"
+  if (!["all", "claude", "codex"].includes(from)) {
+    console.error(`Import from claude, codex, or both (no argument), not ${from}.`)
+    process.exitCode = 1
+    return
+  }
+  const options = { space, full: flags.full }
+  const found = [
+    ...(from === "codex" ? [] : findClaude(options)),
+    ...(from === "claude" ? [] : findCodex(options)),
+  ]
+  const byPath = (items: typeof found) =>
+    [...Map.groupBy(items, (item) => item.path)].map(
+      ([path, group]) => `  ${String(group.length).padStart(4)}  ${path}`,
+    )
+  if (found.length === 0) return console.log("Nothing to import.")
+  if (flags["dry-run"])
+    return console.log([`Would import ${found.length} memories:`, ...byPath(found)].join("\n"))
+  withStore((store) => {
+    const { added, skipped } = importFound(store, found)
+    console.log(
+      [`Imported ${added.length}, skipped ${skipped.length} already there.`, ...byPath(added)].join("\n"),
+    )
+  })
 }
 
 function formatStats(stats: ReturnType<Store["stats"]>): string {

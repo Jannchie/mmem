@@ -100,6 +100,7 @@ const { text, isError } = memory.call(name, args)
 | `mmem export` | every live memory in the space as Markdown |
 | `mmem stats` | counts per path and writer, most recalled |
 | `mmem purge <id>...` | delete memories for good |
+| `mmem import [claude\|codex]` | bring in Claude Code auto memory and Codex memories (`--dry-run`, `--full`); safe to run again |
 | `mmem hook [--turn]` | for SessionStart / UserPromptSubmit hooks |
 | `mmem mcp` | the MCP server |
 

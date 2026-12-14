@@ -202,6 +202,14 @@ export class Store {
     return this.write({ text: input.text, path: input.path, ends: ids, source: input.source }).memory
   }
 
+  /** Adds a memory written elsewhere, keeping its date; the same text already live at the path is kept instead. */
+  add(input: { text: string; path: string; source?: string; createdAt?: string }): {
+    memory: Memory
+    duplicate: boolean
+  } {
+    return this.write({ ...input, ends: [] })
+  }
+
   /** Moves memories to `path`, each as a new memory with the same text, in one transaction. */
   move(ids: string[], path: string, source?: string): Memory[] {
     return this.transaction(() =>
@@ -415,6 +423,7 @@ export class Store {
    */
   private write(input: {
     text: string
+    createdAt?: string
     path: string
     ends: string[]
     visible?: string[]
@@ -438,7 +447,7 @@ export class Store {
       const id = this.newId()
       this.sql(
         "INSERT INTO memories (id, path, text, created_at, rev, source) VALUES (?, ?, ?, ?, ?, ?)",
-      ).run(id, path, text, localDate(), rev, input.source ?? null)
+      ).run(id, path, text, input.createdAt ?? localDate(), rev, input.source ?? null)
       for (const memory of ended) this.end(memory.id, id, rev)
       const memory = this.get(id)!
       if (input.session !== undefined) {
