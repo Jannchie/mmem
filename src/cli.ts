@@ -4,7 +4,8 @@ import { parseArgs } from "node:util"
 
 import { fromHook } from "./host.ts"
 import { locate } from "./location.ts"
-import { pendingUpdate, renderContext, renderGrouped } from "./render.ts"
+import { renderContext, renderGrouped } from "./render.ts"
+import { Session } from "./session.ts"
 import { databasePath, Store } from "./store.ts"
 
 const HELP = `mmem: memory shared by your agents
@@ -125,12 +126,16 @@ async function hook() {
   const event = flags.turn ? "UserPromptSubmit" : "SessionStart"
   let out: string | undefined
   try {
-    // A resumed session still holds what it was shown: tell it only what changed, keeping history
-    // append-only. A new, cleared or compacted one has lost it and gets everything again.
-    if (event === "SessionStart" && !(input.resumed && input.session !== undefined)) {
-      const location = locate({ space, persona, cwd: input.cwd ?? process.cwd() })
-      out = renderContext(location, store.startSession(input.session, location))
-    } else if (input.session !== undefined) out = pendingUpdate(store, input.session)
+    const location = locate({ space, persona, cwd: input.cwd ?? process.cwd() })
+    if (input.session === undefined) {
+      // Run by hand: nobody to keep track of, so the same as `mmem show`.
+      if (!flags.turn) out = renderContext(location, store.visible(location))
+    } else {
+      const session = new Session(store, { id: input.session, location })
+      // A resumed session still holds what it was shown: tell it only what changed, keeping history
+      // append-only. A new, cleared or compacted one has lost it and gets everything again.
+      out = flags.turn || input.resumed ? session.update() : session.start()
+    }
   } finally {
     store.close()
   }

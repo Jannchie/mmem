@@ -5,9 +5,9 @@ import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 
 import { fromToolCall, processSession, sourceName, text } from "./host.ts"
-import { type Location, locate } from "./location.ts"
-import { pendingUpdate, renderContext, renderGrouped, renderMemory } from "./render.ts"
-import { MemoryError, Store, type StoreOptions } from "./store.ts"
+import { locate } from "./location.ts"
+import { Session, TOOLS } from "./session.ts"
+import { Store, type StoreOptions } from "./store.ts"
 
 export type ServeOptions = StoreOptions & {
   /** The space every call is confined to. Defaults to `MMEM_SPACE`, then `default`. */
@@ -31,61 +31,11 @@ const CWD = {
     "Absolute path of the directory you are working in, when you know it: it selects which project's memories apply.",
 }
 
-const TOOLS = [
-  {
-    name: "recall",
-    title: "Recall",
-    description:
-      "Search long-term memory for where you are. Without a query, list every memory you can see. Pass ended: true to include memories that were replaced or forgotten.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: "Words to look for. Leave out to list everything." },
-        ended: { type: "boolean", description: "Include ended memories, to see how something used to be." },
-        cwd: CWD,
-      },
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  },
-  {
-    name: "remember",
-    title: "Remember",
-    description:
-      "Save a memory for later sessions and other agents. Set replaces to the id of a memory this one makes outdated.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        text: { type: "string", description: "One point, written so it makes sense on its own later." },
-        global: {
-          type: "boolean",
-          description:
-            "True when it holds everywhere in this space, not only in the current project or persona.",
-        },
-        replaces: { type: "string", description: "Id of the memory this one supersedes." },
-        cwd: CWD,
-      },
-      required: ["text"],
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  },
-  {
-    name: "forget",
-    title: "Forget",
-    description: "End a memory that is wrong or that the user asked you to forget.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "string", description: "Id of the memory, as shown in brackets." },
-        cwd: CWD,
-      },
-      required: ["id"],
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-  },
-]
+/** One server may serve many projects, so here each tool also takes the directory the model works in. */
+const TOOLS_WITH_CWD = TOOLS.map((tool) => ({
+  ...tool,
+  inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, cwd: CWD } },
+}))
 
 const NO_WORKSPACE =
   "No project directory is known yet: pass your working directory as `cwd` to the mmem tools to see and save that project's memories."
@@ -117,6 +67,8 @@ export function serve(options: ServeOptions = {}): Promise<void> {
   let store: Store | undefined
 
   const open = () => (store ??= Store.open(options))
+  const session = (store: Store, id: string, cwd: string | undefined) =>
+    new Session(store, { id, location: locate({ space, persona, cwd }), source })
   const output = options.output ?? process.stdout
   const send = (message: object) => output.write(`${JSON.stringify(message)}\n`)
   const lines = createInterface({ input: options.input ?? process.stdin, crlfDelay: Infinity })
@@ -135,10 +87,7 @@ export function serve(options: ServeOptions = {}): Promise<void> {
         const memory = open()
         if (options.instructions !== false && memory !== undefined) {
           const cwd = configuredCwd ?? ownCwd
-          const location = locate({ space, persona, cwd })
-          result.instructions = renderContext(
-            location,
-            memory.startSession(ownSession, location),
+          result.instructions = session(memory, ownSession, cwd).start(
             cwd === undefined ? NO_WORKSPACE : undefined,
           )
         }
@@ -147,7 +96,7 @@ export function serve(options: ServeOptions = {}): Promise<void> {
       case "ping":
         return {}
       case "tools/list":
-        return { tools: TOOLS }
+        return { tools: TOOLS_WITH_CWD }
       case "tools/call": {
         const args = request.params?.arguments ?? {}
         const call = fromToolCall(request.params?._meta)
@@ -156,8 +105,8 @@ export function serve(options: ServeOptions = {}): Promise<void> {
         const memory = open()
         if (memory === undefined)
           return toolResult("Memory is off: no database. Run `mmem init` to turn it on.", true)
-        const location = locate({ space, persona, cwd })
-        return callTool(memory, request.params?.name, args, location, call.session ?? ownSession, source)
+        const result = session(memory, call.session ?? ownSession, cwd).call(request.params?.name, args)
+        return toolResult(result.text, result.isError)
       }
       default:
         return undefined
@@ -214,58 +163,6 @@ export function serve(options: ServeOptions = {}): Promise<void> {
 }
 
 const ROOTS = "mmem-roots"
-
-function callTool(
-  store: Store,
-  name: string,
-  args: Record<string, unknown>,
-  location: Location,
-  session: string,
-  source: string,
-): object {
-  try {
-    // Anything this session saw that has since ended comes first, so the model never acts on it unawares.
-    const update = pendingUpdate(store, session)
-    const prefix = update === undefined ? "" : `${update}\n\n`
-    if (name === "recall") {
-      const memories = store.recall(location, {
-        query: text(args.query),
-        ended: args.ended === true,
-        session,
-      })
-      return toolResult(`${prefix}${memories.length === 0 ? "No memories found." : renderGrouped(memories)}`)
-    }
-    if (name === "remember") {
-      const result = store.remember(location, {
-        text: String(args.text ?? ""),
-        global: args.global === true,
-        replaces: text(args.replaces),
-        session,
-        source,
-      })
-      const lines = [
-        `${result.duplicate ? "Already remembered" : `Saved at ${result.memory.path}`}: ${renderMemory(result.memory)}`,
-      ]
-      if (result.replaced !== undefined)
-        lines.push(`It replaces [${result.replaced.id}] ${result.replaced.text}`)
-      if (result.similar.length > 0)
-        lines.push(
-          "",
-          "Similar memories; replace or forget any this one makes outdated:",
-          ...result.similar.map((memory) => `- ${renderMemory(memory)}`),
-        )
-      return toolResult(`${prefix}${lines.join("\n")}`)
-    }
-    if (name === "forget") {
-      const [memory] = store.forget([String(args.id ?? "")], { location, session })
-      return toolResult(`${prefix}Forgot [${memory!.id}] ${memory!.text}`)
-    }
-    return toolResult(`Unknown tool: ${name}`, true)
-  } catch (error) {
-    if (!(error instanceof MemoryError)) throw error
-    return toolResult(error.message, true)
-  }
-}
 
 function toolResult(body: string, isError = false): object {
   return isError

@@ -115,16 +115,14 @@ export class Store {
    * A session starts at `location`: everything it sees, recorded as shown to it, with the session marked
    * as having seen the database as it is now.
    */
-  startSession(session: string | undefined, location: Location): Memory[] {
+  startSession(session: string, location: Location): Memory[] {
     return this.transaction(() => {
       const memories = this.visible(location)
-      if (session !== undefined) {
-        const rev = this.rev()
-        this.record(session, memories, "shown", rev)
-        this.sql(
-          "INSERT INTO sessions (id, checked_rev, seen_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET checked_rev = excluded.checked_rev, seen_at = excluded.seen_at",
-        ).run(session, rev, new Date().toISOString())
-      }
+      const rev = this.rev()
+      this.record(session, memories, "shown", rev)
+      this.sql(
+        "INSERT INTO sessions (id, checked_rev, seen_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET checked_rev = excluded.checked_rev, seen_at = excluded.seen_at",
+      ).run(session, rev, new Date().toISOString())
       return memories
     })
   }

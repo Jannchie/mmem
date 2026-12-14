@@ -67,16 +67,28 @@ tavern/小雪                 a companion app's persona, in a space of its own
 
 ## As a library
 
-```ts
-import { locate, pendingUpdate, renderContext, Store } from "mmem"
+A `Session` is one conversation's memory: it gives you the text to put in front of the model and runs
+the model's tool calls, and keeps track of what the model has seen.
 
-const store = Store.open()!
-const here = locate({ space: "tavern", persona: "kiri" })
-systemPrompt += renderContext(here, store.startSession(session, here)) // at start
-const notice = pendingUpdate(store, session) // before each turn; undefined when nothing changed
-store.remember(here, { text, session, source: "my-app" })
-store.recall(here, { query, session })
+```ts
+import { locate, Session, Store, TOOLS } from "mmem"
+
+const store = Store.open()! // undefined while memory is off
+const memory = new Session(store, {
+  id: conversationId, // yours, the same for as long as the conversation lives
+  location: locate({ space: "tavern", persona: "kiri" }),
+  source: "my-app",
+})
+
+systemPrompt += memory.start() // at the start, and again after the context was cleared or compacted
+const notice = memory.update() // before each turn; undefined unless something it saw has changed
+
+// Give the model TOOLS (recall, remember, forget: name, description, inputSchema), then run its calls:
+const { text, isError } = memory.call(name, args)
 ```
+
+`Store` itself is for managing memory rather than using it: `list`, `supersede`, `move`, `forget`,
+`restore`, `purge`, `stats`.
 
 ## Commands
 

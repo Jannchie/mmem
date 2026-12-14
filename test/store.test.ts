@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 
 import { locate, visiblePaths, workspaceKey } from "../src/location.ts"
-import { pendingUpdate, renderContext } from "../src/render.ts"
+import { Session } from "../src/session.ts"
 import { MemoryError, Store } from "../src/store.ts"
 import { scratch } from "./helpers.ts"
 
@@ -20,8 +20,7 @@ beforeEach(() => {
 })
 afterEach(() => store.close())
 
-const start = (session: string, location = locate({})) =>
-  renderContext(location, store.startSession(session, location))
+const session = (id: string, location = locate({})) => new Session(store, { id, location })
 
 test("memory is off until the database exists", () => {
   assert.equal(Store.open({ db: join(dir, "none.db") }), undefined)
@@ -133,42 +132,61 @@ test("moving and merging end the old memories in one go", () => {
 test("a session hears only about memories it saw that ended, and nothing when nothing did", () => {
   const here = locate({ cwd: repo("svc") })
   const seen = store.remember(here, { text: "deploy with deploy.sh" }).memory
-  assert.match(start("s1", here), new RegExp(seen.id))
+  const s1 = session("s1", here)
+  assert.match(s1.start(), new RegExp(seen.id))
 
   // Written after the session started: not seen, so no notice.
   const unseen = store.remember(here, { text: "staging is on port 8080" }).memory
   store.forget([unseen.id])
-  assert.equal(pendingUpdate(store, "s1"), undefined)
+  assert.equal(s1.update(), undefined)
 
   // Unchanged database: nothing is written.
   const rev = store.rev()
-  assert.equal(pendingUpdate(store, "s1"), undefined)
+  assert.equal(s1.update(), undefined)
   assert.equal(store.rev(), rev)
 
   const next = store.remember(here, { text: "deploy with make deploy", replaces: seen.id }).memory
-  const update = pendingUpdate(store, "s1")!
+  const update = s1.update()!
   assert.match(update, /mmem-update/)
   assert.match(update, new RegExp(`\\[${seen.id}\\].*replaced by`))
   assert.match(update, new RegExp(next.id))
-  assert.equal(pendingUpdate(store, "s1"), undefined)
+  assert.equal(s1.update(), undefined)
 
   // The replacement was shown in the notice, so its own end is news too.
   store.forget([next.id])
-  assert.match(pendingUpdate(store, "s1")!, /forgotten/)
+  assert.match(s1.update()!, /forgotten/)
 })
 
 test("a session is not told about changes it made itself", () => {
   const here = locate({})
   const memory = store.remember(here, { text: "a" }).memory
-  start("s", here)
-  store.remember(here, { text: "b", replaces: memory.id, session: "s" })
-  assert.equal(pendingUpdate(store, "s"), undefined)
+  const s = session("s", here)
+  s.start()
+  assert.match(
+    s.call("remember", { text: "b", replaces: memory.id }).text,
+    new RegExp(`It replaces \\[${memory.id}\\] a`),
+  )
+  assert.equal(s.update(), undefined)
+})
+
+test("a session runs the model's tool calls and answers in text", () => {
+  const here = locate({})
+  const s = session("s", here)
+  const saved = s.call("remember", { text: "tests run with vitest" })
+  assert.match(saved.text, /^Saved at default: \[\w{6}\] \d{4}-\d\d-\d\d tests run with vitest$/)
+  const id = /\[(\w{6})\]/.exec(saved.text)![1]!
+
+  assert.match(s.call("recall", { query: "vitest" }).text, new RegExp(`^## default\n- \\[${id}\\]`))
+  assert.deepEqual(s.call("forget", { id }), { text: `Forgot [${id}] tests run with vitest`, isError: false })
+  assert.equal(s.call("forget", { id }).isError, true)
+  assert.deepEqual(s.call("recall"), { text: "No memories found.", isError: false })
+  assert.deepEqual(s.call("dance"), { text: "Unknown tool: dance", isError: true })
 })
 
 test("purge deletes the text, its search entry and its events", () => {
   const here = locate({})
   const memory = store.remember(here, { text: "secret thing to delete" }).memory
-  start("s", here)
+  session("s", here).start()
   store.purge([memory.id])
   assert.equal(store.get(memory.id), undefined)
   assert.deepEqual(store.list({ query: "secret", ended: true }), [])
@@ -178,8 +196,9 @@ test("purge deletes the text, its search entry and its events", () => {
 test("showing and recalling are counted and listed per session", () => {
   const here = locate({})
   const memory = store.remember(here, { text: "counted memory" }).memory
-  start("s", here)
-  store.recall(here, { query: "counted", session: "s" })
+  const s = session("s", here)
+  s.start()
+  assert.match(s.call("recall", { query: "counted" }).text, /counted memory/)
   const after = store.get(memory.id)!
   assert.equal(after.shownCount, 1)
   assert.equal(after.recallCount, 1)
