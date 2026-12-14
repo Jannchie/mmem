@@ -9,6 +9,7 @@ import StatsView from "./StatsView.vue"
 const views = ["Memories", "Sessions", "Stats"] as const
 const view = ref<(typeof views)[number]>("Memories")
 const file = ref("")
+const release = ref<{ version: string; newer?: string }>()
 
 // Polling only moves the shared revision; views reload when it does. Hidden tabs do not poll.
 let timer: ReturnType<typeof setInterval> | undefined
@@ -23,6 +24,15 @@ onMounted(() => {
   if (!hasToken) return
   poll()
   timer = setInterval(poll, 2000)
+  // The server asks npm in the background; by a few seconds in it knows.
+  setTimeout(
+    () =>
+      void api.version().then(
+        (result) => (release.value = result),
+        () => {},
+      ),
+    4000,
+  )
   document.addEventListener("visibilitychange", poll)
 })
 onUnmounted(() => {
@@ -50,7 +60,16 @@ onUnmounted(() => {
           {{ name }}
         </button>
       </nav>
-      <span class="ml-auto font-mono text-xs muted truncate" :title="file">{{ file }}</span>
+      <span
+        v-if="release?.newer"
+        class="ml-auto text-xs rounded-md px-2 py-1 bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300"
+        :title="`This is ${release.version}`"
+      >
+        mmem {{ release.newer }} is out. Run <code class="font-mono">mmem update</code>
+      </span>
+      <span class="font-mono text-xs muted truncate" :class="{ 'ml-auto': !release?.newer }" :title="file">{{
+        file
+      }}</span>
     </header>
 
     <div

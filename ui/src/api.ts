@@ -47,6 +47,7 @@ const query = (params: Record<string, string | boolean | undefined>) =>
 
 export const api = {
   rev: () => call<{ file: string }>("rev"),
+  version: () => call<{ version: string; newer?: string }>("version"),
   tree: () => call<TreeRow[]>("tree"),
   memories: (params: { path?: string; scope?: string; q?: string; ended?: boolean; unused?: boolean }) =>
     call<Memory[]>(`memories?${query(params)}`),

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url"
 import { locationAt, visiblePaths } from "./location.ts"
 import { renderContext } from "./render.ts"
 import { MemoryError, Store, type StoreOptions } from "./store.ts"
+import { isNewer, latestVersion, version } from "./update.ts"
 
 export type UiOptions = StoreOptions & {
   port?: number
@@ -34,6 +35,9 @@ export async function startUi(options: UiOptions = {}): Promise<{ url: string; c
   const store = Store.open(options)
   if (store === undefined) throw new MemoryError("Memory is off: no database. Run `mmem init` first.")
   const token = randomBytes(18).toString("base64url")
+  // Asked once per run, in the background: the page shows a notice when a newer release is out.
+  let latest: string | undefined
+  void latestVersion().then((found) => (latest = found))
   let port = 0
 
   const server = createServer(async (request, response) => {
@@ -46,7 +50,7 @@ export async function startUi(options: UiOptions = {}): Promise<{ url: string; c
       if (!sameToken(request.headers["x-mmem-token"], token))
         return send(response, 401, { error: "Bad token" })
       const body = request.method === "POST" ? await readJson(request) : {}
-      const result = api(store, `${request.method} ${url.pathname}`, url.searchParams, body)
+      const result = api(store, `${request.method} ${url.pathname}`, url.searchParams, body, latest)
       send(response, 200, result, store.rev())
     } catch (error) {
       send(response, error instanceof MemoryError ? 409 : 500, { error: (error as Error).message })
@@ -69,8 +73,16 @@ export async function startUi(options: UiOptions = {}): Promise<{ url: string; c
   }
 }
 
-function api(store: Store, route: string, q: URLSearchParams, body: Record<string, any>): unknown {
+function api(
+  store: Store,
+  route: string,
+  q: URLSearchParams,
+  body: Record<string, any>,
+  latest: string | undefined,
+): unknown {
   switch (route) {
+    case "GET /api/version":
+      return { version, newer: latest !== undefined && isNewer(latest, version) ? latest : undefined }
     case "GET /api/rev":
       return { file: store.file }
     case "GET /api/tree":

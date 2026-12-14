@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs"
+import { version } from "./update.ts"
 import { parseArgs } from "node:util"
 
 import { fromHook, processSession } from "./host.ts"
@@ -19,6 +19,7 @@ const HELP = `mmem: memory shared by your agents
   mmem export           every live memory in the space, as Markdown (--ended to include ended ones)
   mmem stats            counts per path and writer, most recalled
   mmem purge <id>...    delete memories for good
+  mmem update           install the latest release (--check to only look)
   mmem import [claude|codex]
                         bring in Claude Code and Codex memories (--dry-run to only list, --full for
                         Claude memories' whole bodies, not just their descriptions)
@@ -45,6 +46,7 @@ try {
       port: { type: "string" },
       ended: { type: "boolean" },
       "dry-run": { type: "boolean" },
+      check: { type: "boolean" },
       full: { type: "boolean" },
       help: { type: "boolean", short: "h" },
       version: { type: "boolean", short: "v" },
@@ -61,9 +63,6 @@ const [command, ...rest] = positionals
 const space = flags.space ?? process.env.MMEM_SPACE
 const persona = flags.persona ?? process.env.MMEM_PERSONA
 
-const version = () =>
-  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string
-
 /** Runs with the database open, or says memory is off. */
 function withStore(run: (store: Store) => void) {
   const store = Store.open()
@@ -76,7 +75,7 @@ function withStore(run: (store: Store) => void) {
   }
 }
 
-if (flags.version) console.log(version())
+if (flags.version) console.log(version)
 else if (flags.help || command === undefined || command === "help") console.log(HELP)
 else
   switch (command) {
@@ -96,7 +95,7 @@ else
     case "mcp": {
       const { serve } = await import("./mcp.ts")
       await serve({
-        version: version(),
+        version,
         space,
         persona,
         // For a host that starts its servers somewhere else than where it works.
@@ -129,6 +128,11 @@ else
         console.log(`Purged ${rest.map((id) => `[${id}]`).join(" ")}.`)
       })
       break
+    case "update": {
+      const { update } = await import("./update.ts")
+      process.exitCode = await update({ check: flags.check })
+      break
+    }
     case "import":
       await importCommand()
       break
