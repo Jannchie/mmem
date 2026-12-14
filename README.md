@@ -14,11 +14,17 @@ Requires Node 22.16 or later.
 
 ## What the model gets
 
-- At session start, every memory for where it is: the space root, then its project (or persona).
-- Three tools: `recall` (search here, or with `path` anywhere in the space), `remember` (with `replaces` to
-  supersede), `forget`. `@jannchie/mmem/tools` exports their descriptions alone, safe in a browser.
+- At session start, the title of every memory for where it is (the space root, then its project or
+  persona), and a map of the rest of the space: each other path with a few of its titles.
+- Three tools: `recall` (search the whole space, open one memory by id, or list a path), `remember` (with
+  `replaces` to supersede), `forget`. `@jannchie/mmem/tools` exports their descriptions alone, safe in a
+  browser.
 - Later, only if a memory it has seen was replaced or forgotten, a short `<mmem-update>` notice appended
   before its next turn. Nothing already in its context is rewritten, so the prompt cache holds.
+
+A memory's first line is its title: one sentence that stands on its own, with the words someone will
+search for. Lists and searches show titles; the lines after it are read when the model opens the memory.
+The map takes at most 12,000 characters (`MMEM_MAP_CHARS`, or `mapChars` on a `Session`; 0 for none).
 
 ## Claude Code
 
@@ -58,13 +64,17 @@ call, so one server keeps projects apart.
 
 Memories live at paths. The host fixes the space (`MMEM_SPACE` or `--space`, default `default`) and
 optionally a persona (`MMEM_PERSONA` or `--persona`); the project comes from the working directory's git
-root. A session sees its own path and the ones above it, never its siblings:
+root. A session is given its own path and the ones above it, and writes there; the rest of its space it
+can search and read, but not change. It never reads another space:
 
 ```
-default                    seen everywhere in the space
-default/mmem               seen only in the mmem repo
+default                    given to every session in the space
+default/mmem               given in the mmem repo; found by a search from anywhere in default
 tavern/小雪                 a companion app's persona, in a space of its own
 ```
+
+The project is the directory's name, so two directories of the same name share their memories. The home
+directory is no project: a session there stands at the space root.
 
 ## As a library
 
@@ -97,17 +107,28 @@ const { text, isError } = memory.call(name, args) // { notices: false } if you d
 | Command | |
 |---|---|
 | `mmem init` | create the database |
-| `mmem show` | what a session starting here sees |
+| `mmem show` | what a session starting here is given |
+| `mmem search <words>` | search the space as `recall` does (`--path <path>` to narrow, `--ended`) |
 | `mmem ui` | the web manager on 127.0.0.1 (token in the URL) |
-| `mmem export` | every live memory in the space as Markdown |
+| `mmem export` | every live memory in the space, whole, as Markdown |
 | `mmem stats` | counts per path and writer, most recalled |
 | `mmem purge <id>...` | delete memories for good |
-| `mmem import [claude\|codex]` | bring in Claude Code auto memory and Codex memories (`--dry-run`, `--full`); safe to run again |
+| `mmem import [claude\|codex]` | bring in Claude Code auto memory and Codex memories (`--dry-run`); safe to run again |
 | `mmem update [--check]` | install the latest release with whatever installed this one (npm, pnpm, bun, yarn) |
 | `mmem hook [--turn]` | for SessionStart / UserPromptSubmit hooks |
 | `mmem mcp` | the MCP server |
 
 See [SPEC.md](SPEC.md) for the data model, so other implementations can share the database.
+
+## From 0.1
+
+0.2 changes the database (schema 2): the first mmem 0.2 to open it upgrades it, and 0.1 then refuses it.
+Update every copy that shares the database, also one built into a host.
+
+`mmem import` now brings in each Claude Code memory whole, its description as the title, and `--full` is
+gone. Memories imported by 0.1 hold the description alone and stay as they are: importing again adds the
+whole ones next to them. If the database holds nothing but an import, start over: delete
+`~/.mmem/memory.db`, then `mmem init` and `mmem import`.
 
 ## License
 
