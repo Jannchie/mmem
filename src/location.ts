@@ -23,9 +23,15 @@ export type Where = {
 export function locate(where: Where = {}): Location {
   const space = normalizePath(where.space ?? "") || DEFAULT_SPACE
   const segments = [space]
-  if (where.persona !== undefined && where.persona.trim() !== "") segments.push(safeName(where.persona))
-  if (where.cwd !== undefined && where.cwd.trim() !== "") segments.push(workspaceKey(where.cwd))
+  if (where.persona?.trim()) segments.push(safeName(where.persona))
+  if (where.cwd?.trim()) segments.push(workspaceKey(where.cwd))
   return { space, path: segments.join("/") }
+}
+
+/** The location of a written path; its space is `space` when given, else the path's first segment. */
+export function locationAt(path: string, space?: string): Location {
+  const full = normalizePath(path) || DEFAULT_SPACE
+  return { space: (space === undefined ? "" : normalizePath(space)) || full.split("/")[0]!, path: full }
 }
 
 /** The paths a session at `location` sees: its own and every ancestor up to the space, root first. */
@@ -54,7 +60,7 @@ export function normalizePath(path: string): string {
  * The directory a workspace's memory belongs to: the main worktree of the git repository containing
  * `cwd` (linked worktrees share it), or `cwd` itself outside git.
  */
-export function findProjectRoot(cwd: string): string {
+function findProjectRoot(cwd: string): string {
   const start = resolve(cwd)
   let dir = start
   for (;;) {

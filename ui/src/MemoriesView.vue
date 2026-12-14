@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue"
 
-import { api, type Memory, type TreeRow } from "./api"
+import { api, type Memory, rev, type TreeRow } from "./api"
 import MemoryDetail from "./MemoryDetail.vue"
-
-const props = defineProps<{ rev: number }>()
 
 type Node = { path: string; name: string; depth: number; live: number; ended: number }
 
@@ -41,15 +39,23 @@ const nodes = computed<Node[]>(() => {
 
 const total = computed(() => tree.value.reduce((sum, row) => sum + row.live, 0))
 
+// Only the latest request's answer is kept: typing or clicking quickly never shows a stale list.
+let latest = 0
 async function load() {
-  tree.value = await api.tree()
-  memories.value = await api.memories({
-    path: path.value,
-    scope: path.value === "" ? undefined : scope.value,
-    q: search.value,
-    ended: showEnded.value,
-    unused: unused.value,
-  })
+  const request = ++latest
+  const [nextTree, nextMemories] = await Promise.all([
+    api.tree(),
+    api.memories({
+      path: path.value,
+      scope: path.value === "" ? undefined : scope.value,
+      q: search.value,
+      ended: showEnded.value,
+      unused: unused.value,
+    }),
+  ])
+  if (request !== latest) return
+  tree.value = nextTree
+  memories.value = nextMemories
   const present = new Set(memories.value.map((memory) => memory.id))
   selected.value = new Set([...selected.value].filter((id) => present.has(id)))
 }
@@ -60,11 +66,7 @@ watch(search, () => {
   clearTimeout(pending)
   pending = setTimeout(load, 200)
 })
-watch(
-  () => props.rev,
-  () => void load(),
-  { immediate: true },
-)
+watch(rev, () => void load(), { immediate: true })
 
 function toggle(id: string) {
   const next = new Set(selected.value)
@@ -85,9 +87,8 @@ const selection = computed(() => memories.value.filter((memory) => selected.valu
 async function add() {
   const text = draft.value.trim()
   if (text === "" || path.value === "") return
-  await api.remember(path.value, text)
+  await api.supersede([], path.value, text)
   draft.value = ""
-  await load()
 }
 
 async function showPreview() {
@@ -100,20 +101,20 @@ function startBulk(kind: "move" | "merge") {
   bulkText.value = selection.value.map((memory) => memory.text).join(" ")
 }
 
-async function runBulk() {
-  const ids = [...selected.value]
-  if (bulk.value === "merge") await api.supersede(ids, bulkPath.value, bulkText.value)
-  else for (const memory of selection.value) await api.supersede([memory.id], bulkPath.value, memory.text)
-  bulk.value = undefined
+// Each write moves the revision, and the list reloads from that; here only the selection is cleared.
+async function onSelection(write: (ids: string[]) => Promise<unknown>) {
+  await write([...selected.value])
   selected.value = new Set()
-  await load()
+  bulk.value = undefined
 }
 
-async function endSelected() {
-  await api.end([...selected.value])
-  selected.value = new Set()
-  await load()
-}
+const runBulk = () =>
+  onSelection((ids) =>
+    bulk.value === "merge"
+      ? api.supersede(ids, bulkPath.value, bulkText.value)
+      : api.move(ids, bulkPath.value),
+  )
+const forgetSelected = () => onSelection(api.forget)
 
 function onKey(event: KeyboardEvent) {
   if (event.key !== "Escape") return
@@ -129,9 +130,7 @@ async function purgeSelected() {
     !confirm(`Delete ${selected.value.size} memories for good? Their text and history cannot be recovered.`)
   )
     return
-  await api.purge([...selected.value])
-  selected.value = new Set()
-  await load()
+  await onSelection(api.purge)
 }
 </script>
 
@@ -205,7 +204,7 @@ async function purgeSelected() {
         <span class="tabular-nums">{{ selected.size }} selected</span>
         <button class="btn" @click="startBulk('move')">Move</button>
         <button class="btn" :disabled="selected.size < 2" @click="startBulk('merge')">Merge</button>
-        <button class="btn" @click="endSelected">Forget</button>
+        <button class="btn" @click="forgetSelected">Forget</button>
         <button class="btn-danger" @click="purgeSelected">Delete</button>
         <button class="ml-auto muted cursor-pointer" @click="selected = new Set()">Clear</button>
       </div>
@@ -262,11 +261,9 @@ async function purgeSelected() {
     <MemoryDetail
       v-if="open"
       :id="open"
-      :rev="rev"
       class="w-[420px] shrink-0 border-l hairline"
       @close="open = undefined"
       @open="open = $event"
-      @changed="load"
     />
 
     <!-- Injection preview -->

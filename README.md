@@ -72,9 +72,10 @@ import { locate, pendingUpdate, renderContext, Store } from "mmem"
 
 const store = Store.open()!
 const here = locate({ space: "tavern", persona: "kiri" })
-systemPrompt += renderContext(store, here, { session })   // at start
-const notice = pendingUpdate(store, session)               // before each turn; undefined when nothing changed
+systemPrompt += renderContext(here, store.startSession(session, here)) // at start
+const notice = pendingUpdate(store, session) // before each turn; undefined when nothing changed
 store.remember(here, { text, session, source: "my-app" })
+store.recall(here, { query, session })
 ```
 
 ## Commands
@@ -86,7 +87,7 @@ store.remember(here, { text, session, source: "my-app" })
 | `mmem ui` | the web manager on 127.0.0.1 (token in the URL) |
 | `mmem export` | every live memory in the space as Markdown |
 | `mmem stats` | counts per path and writer, most recalled |
-| `mmem purge <id>` | delete a memory for good |
+| `mmem purge <id>...` | delete memories for good |
 | `mmem hook [--turn]` | for SessionStart / UserPromptSubmit hooks |
 | `mmem mcp` | the MCP server |
 

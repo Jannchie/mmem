@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue"
 
-import { ago, api, type SessionEvent, type SessionRow } from "./api"
-
-const props = defineProps<{ rev: number }>()
+import { ago, api, type EventKind, rev, type SessionEvent, type SessionRow } from "./api"
 
 const sessions = ref<SessionRow[]>([])
 const open = ref<string>()
@@ -13,14 +11,10 @@ async function load() {
   sessions.value = await api.sessions()
   if (open.value !== undefined) events.value = await api.session(open.value)
 }
-watch(
-  () => props.rev,
-  () => void load(),
-  { immediate: true },
-)
+watch(rev, () => void load(), { immediate: true })
 watch(open, () => void load())
 
-const KIND: Record<string, string> = {
+const KIND: Record<EventKind, string> = {
   shown: "shown",
   recalled: "recalled",
   similar: "similar",
@@ -56,11 +50,11 @@ const KIND: Record<string, string> = {
           >
             <td class="pl-4 py-2 font-mono text-xs">{{ session.id }}</td>
             <td class="muted tabular-nums">{{ ago(session.seenAt) }}</td>
-            <td class="text-right tabular-nums">{{ session.shown ?? 0 }}</td>
-            <td class="text-right tabular-nums">{{ session.recalled ?? 0 }}</td>
-            <td class="text-right tabular-nums">{{ session.written ?? 0 }}</td>
-            <td class="text-right tabular-nums">{{ session.ended ?? 0 }}</td>
-            <td class="pr-4 text-right tabular-nums">{{ session.notified ?? 0 }}</td>
+            <td class="text-right tabular-nums">{{ session.shown }}</td>
+            <td class="text-right tabular-nums">{{ session.recalled }}</td>
+            <td class="text-right tabular-nums">{{ session.written }}</td>
+            <td class="text-right tabular-nums">{{ session.ended }}</td>
+            <td class="pr-4 text-right tabular-nums">{{ session.notified }}</td>
           </tr>
         </tbody>
       </table>
@@ -77,7 +71,7 @@ const KIND: Record<string, string> = {
       </div>
       <ol class="flex-1 overflow-y-auto list-none m-0 p-4 flex flex-col gap-2 text-sm">
         <li v-for="(event, index) in events" :key="index" class="flex gap-3">
-          <span class="w-16 shrink-0 muted">{{ KIND[event.kind] ?? event.kind }}</span>
+          <span class="w-16 shrink-0 muted">{{ KIND[event.kind] }}</span>
           <div class="min-w-0">
             <div :class="event.endedAt && 'line-through muted'">{{ event.text ?? "(deleted)" }}</div>
             <div class="font-mono text-xs muted">{{ event.memoryId }} · {{ event.path }}</div>

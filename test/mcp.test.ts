@@ -1,13 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { PassThrough } from "node:stream"
 import { test } from "node:test"
 
 import { serve } from "../src/mcp.ts"
+import { locate } from "../src/location.ts"
 import { Store } from "../src/store.ts"
+import { scratch } from "./helpers.ts"
 
 /** Drives a server in-process: send a message, wait for the reply with that id. */
 function client(options: Parameters<typeof serve>[0]) {
@@ -51,17 +50,7 @@ function client(options: Parameters<typeof serve>[0]) {
   }
 }
 
-function setup() {
-  const dir = mkdtempSync(join(tmpdir(), "mmem-mcp-"))
-  const db = join(dir, "memory.db")
-  Store.open({ db, create: true })!.close()
-  const repo = (name: string) => {
-    const path = join(dir, name)
-    mkdirSync(join(path, ".git"), { recursive: true })
-    return path
-  }
-  return { dir, db, repo }
-}
+const setup = scratch
 
 test("one server keeps projects apart by the cwd each call names", async () => {
   const { db, repo, dir } = setup()
@@ -100,12 +89,11 @@ test("Codex's turn metadata gives the session and the workspace", async () => {
   await server.close()
 
   const store = Store.open({ db })!
-  const events = store.db.prepare("SELECT session, kind FROM memory_events").all()
-  store.close()
   assert.deepEqual(
-    events.map((e) => [e.session, e.kind]),
-    [["codex-1", "written"]],
+    store.sessionEvents("codex-1").map((e) => e.kind),
+    ["written"],
   )
+  store.close()
 })
 
 test("a client's root becomes the default workspace", async () => {
@@ -131,7 +119,6 @@ test("instructions carry the memory, and a later tool call carries what changed"
   const { db, repo, dir } = setup()
   const a = repo("alpha")
   const seed = Store.open({ db })!
-  const { locate } = await import("../src/location.ts")
   const old = seed.remember(locate({ cwd: a }), { text: "build with make" }).memory
   seed.close()
 

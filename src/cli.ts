@@ -1,175 +1,161 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs"
+import { parseArgs } from "node:util"
 
+import { fromHook } from "./host.ts"
 import { locate } from "./location.ts"
-import { serve } from "./mcp.ts"
 import { pendingUpdate, renderContext, renderGrouped } from "./render.ts"
 import { databasePath, Store } from "./store.ts"
 
-const version: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version
+const HELP = `mmem: memory shared by your agents
 
-const HELP = `mmem ${version}: memory shared by your agents
-
-  mmem init             create the database (${databasePath()})
+  mmem init             create the database
   mmem show             print what a session starting here sees
   mmem hook             for a SessionStart hook: the memory (on resume, only what changed)
   mmem hook --turn      for a UserPromptSubmit hook: what this session has seen that changed, else nothing
   mmem mcp              run the MCP server (tools: recall, remember, forget)
-  mmem export           every live memory in the space, as Markdown (--ended to include ended ones)
-  mmem stats            counts per path and source, and memories never recalled
-  mmem purge <id>       delete a memory for good
   mmem ui               open the memory manager in the browser (--port <n>, --no-open)
+  mmem export           every live memory in the space, as Markdown (--ended to include ended ones)
+  mmem stats            counts per path and writer, most recalled
+  mmem purge <id>...    delete memories for good
 
 Options:
   --space <path>        the space (or MMEM_SPACE); default "default"
   --persona <name>      the persona (or MMEM_PERSONA)
   --json                hook: wrap the output as hookSpecificOutput.additionalContext
-  --no-instructions     mcp: leave the memory out of the server's instructions`
+  --no-instructions     mcp: leave the memory out of the server's instructions
 
-async function main(argv: string[]) {
-  const [command, ...rest] = argv
-  const flag = (name: string) => {
-    const at = rest.indexOf(name)
-    return at >= 0 ? rest[at + 1] : undefined
+Database: MMEM_DB, default ~/.agents/memory.db`
+
+let parsed
+try {
+  parsed = parseArgs({
+    allowPositionals: true,
+    options: {
+      space: { type: "string" },
+      persona: { type: "string" },
+      turn: { type: "boolean" },
+      json: { type: "boolean" },
+      "no-instructions": { type: "boolean" },
+      "no-open": { type: "boolean" },
+      port: { type: "string" },
+      ended: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+      version: { type: "boolean", short: "v" },
+    },
+  })
+} catch (error) {
+  console.error(`${(error as Error).message}\n\n${HELP}`)
+  process.exit(1)
+}
+const { values: flags, positionals } = parsed
+const [command, ...rest] = positionals
+const space = flags.space ?? process.env.MMEM_SPACE
+const persona = flags.persona ?? process.env.MMEM_PERSONA
+
+const version = () =>
+  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string
+
+/** Runs with the database open, or says memory is off. */
+function withStore(run: (store: Store) => void) {
+  const store = Store.open()
+  if (store === undefined)
+    return console.log(`Memory is off: ${databasePath()} does not exist. Run \`mmem init\`.`)
+  try {
+    run(store)
+  } finally {
+    store.close()
   }
-  const space = flag("--space") ?? process.env.MMEM_SPACE
-  const persona = flag("--persona") ?? process.env.MMEM_PERSONA
+}
 
+if (flags.version) console.log(version())
+else if (flags.help || command === undefined || command === "help") console.log(HELP)
+else
   switch (command) {
-    case "init": {
+    case "init":
       Store.open({ create: true })!.close()
       console.log(`Memory is on: ${databasePath()}`)
-      return
+      break
+    case "show":
+      withStore((store) => {
+        const location = locate({ space, persona, cwd: process.cwd() })
+        console.log(renderContext(location, store.visible(location)))
+      })
+      break
+    case "hook":
+      await hook()
+      break
+    case "mcp": {
+      const { serve } = await import("./mcp.ts")
+      await serve({ version: version(), space, persona, instructions: !flags["no-instructions"] })
+      break
     }
-    case "show": {
-      const store = openOrSay()
-      if (store === undefined) return
-      console.log(renderContext(store, locate({ space, persona, cwd: process.cwd() })))
-      store.close()
-      return
-    }
-    case "hook": {
-      const input = parse(await readStdin())
-      const store = Store.open()
-      if (store === undefined) return
-      const session = typeof input.session_id === "string" ? input.session_id : undefined
-      const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd()
-      const event = rest.includes("--turn") ? "UserPromptSubmit" : "SessionStart"
-      // A resumed session still holds what it was shown: tell it only what changed, keeping history append-only.
-      // A new, cleared or compacted one has lost it and gets everything again.
-      const full = event === "SessionStart" && (input.source !== "resume" || session === undefined)
-      const out = full
-        ? renderContext(store, locate({ space, persona, cwd }), { session })
-        : session === undefined
-          ? undefined
-          : pendingUpdate(store, session)
-      store.close()
-      if (out === undefined) return
-      process.stdout.write(
-        rest.includes("--json")
-          ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: out } })
-          : `${out}\n`,
-      )
-      return
-    }
-    case "mcp":
-      await serve({ version, space, persona, instructions: !rest.includes("--no-instructions") })
-      return
     case "ui": {
       const { startUi } = await import("./ui.ts")
-      const port = flag("--port")
-      const ui = await startUi({
-        port: port === undefined ? undefined : Number(port),
-        open: !rest.includes("--no-open"),
-      })
+      const port = flags.port === undefined ? undefined : Number(flags.port)
+      const ui = await startUi({ port, open: !flags["no-open"] })
       console.log(`mmem ui: ${ui.url}\nCtrl+C to stop.`)
-      return
+      break
     }
-    case "export": {
-      const store = openOrSay()
-      if (store === undefined) return
-      const root = locate({ space }).space
-      const ended = rest.includes("--ended") ? "" : "AND ended_at IS NULL"
-      const rows = store.db
-        .prepare(`SELECT id FROM memories WHERE (path = ? OR path LIKE ?) ${ended} ORDER BY path, rowid`)
-        .all(root, `${root}/%`)
-      const memories = rows.map((row) => store.get(String(row.id))!)
-      console.log(memories.length === 0 ? "(no memories)" : renderGrouped(memories))
-      store.close()
-      return
-    }
-    case "stats": {
-      const store = openOrSay()
-      if (store === undefined) return
-      console.log(stats(store))
-      store.close()
-      return
-    }
-    case "purge": {
-      const id = rest[0]
-      const store = openOrSay()
-      if (store === undefined || id === undefined) return
-      console.log(store.purge(id) ? `Purged [${id}].` : `No memory [${id}].`)
-      store.close()
-      return
-    }
-    case undefined:
-    case "help":
-    case "--help":
-    case "-h":
-      console.log(HELP)
-      return
-    case "--version":
-    case "-v":
-      console.log(version)
-      return
+    case "export":
+      withStore((store) => {
+        const below = locate({ space }).space
+        const memories = store.list({ below, ended: flags.ended, limit: Number.MAX_SAFE_INTEGER })
+        console.log(memories.length === 0 ? "(no memories)" : renderGrouped(memories.reverse()))
+      })
+      break
+    case "stats":
+      withStore((store) => console.log(formatStats(store.stats(5))))
+      break
+    case "purge":
+      withStore((store) => {
+        store.purge(rest)
+        console.log(`Purged ${rest.map((id) => `[${id}]`).join(" ")}.`)
+      })
+      break
     default:
       console.error(`Unknown command: ${command}\n\n${HELP}`)
       process.exitCode = 1
   }
-}
 
-function openOrSay(): Store | undefined {
+async function hook() {
+  const input = fromHook(parse(await readStdin()))
   const store = Store.open()
-  if (store === undefined) console.log(`Memory is off: ${databasePath()} does not exist. Run \`mmem init\`.`)
-  return store
+  if (store === undefined) return
+  const event = flags.turn ? "UserPromptSubmit" : "SessionStart"
+  let out: string | undefined
+  try {
+    // A resumed session still holds what it was shown: tell it only what changed, keeping history
+    // append-only. A new, cleared or compacted one has lost it and gets everything again.
+    if (event === "SessionStart" && !(input.resumed && input.session !== undefined)) {
+      const location = locate({ space, persona, cwd: input.cwd ?? process.cwd() })
+      out = renderContext(location, store.startSession(input.session, location))
+    } else if (input.session !== undefined) out = pendingUpdate(store, input.session)
+  } finally {
+    store.close()
+  }
+  if (out === undefined) return
+  process.stdout.write(
+    flags.json
+      ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: out } })
+      : `${out}\n`,
+  )
 }
 
-function stats(store: Store): string {
-  const one = (sql: string, ...args: (string | number)[]) =>
-    Number(Object.values(store.db.prepare(sql).get(...args) as object)[0])
-  const live = one("SELECT count(*) FROM memories WHERE ended_at IS NULL")
-  const ended = one("SELECT count(*) FROM memories WHERE ended_at IS NOT NULL")
-  const sessions = one("SELECT count(*) FROM sessions")
-  const neverRecalled = one("SELECT count(*) FROM memories WHERE ended_at IS NULL AND recall_count = 0")
-  const paths = store.db
-    .prepare("SELECT path, count(*) AS n FROM memories WHERE ended_at IS NULL GROUP BY path ORDER BY n DESC")
-    .all()
-  const sources = store.db
-    .prepare(
-      "SELECT coalesce(source, '?') AS source, count(*) AS n FROM memories GROUP BY source ORDER BY n DESC",
-    )
-    .all()
-  const top = store.db
-    .prepare(
-      "SELECT id, text, recall_count FROM memories WHERE ended_at IS NULL AND recall_count > 0 ORDER BY recall_count DESC LIMIT 5",
-    )
-    .all()
+function formatStats(stats: ReturnType<Store["stats"]>): string {
+  const { totals } = stats
+  const row = (n: number, label: string) => `  ${String(n).padStart(4)}  ${label}`
   return [
-    `${live} live, ${ended} ended, ${sessions} sessions tracked, ${neverRecalled} never recalled`,
+    `${totals.live} live, ${totals.ended} ended, ${totals.sessions} sessions tracked, ${totals.neverRecalled} never recalled`,
     "",
     "Paths:",
-    ...paths.map((row) => `  ${String(row.n).padStart(4)}  ${row.path}`),
+    ...stats.paths.filter((path) => path.live > 0).map((path) => row(path.live, path.path)),
     "",
     "Written by:",
-    ...sources.map((row) => `  ${String(row.n).padStart(4)}  ${row.source}`),
-    ...(top.length === 0
+    ...stats.sources.map((source) => row(source.n, source.source)),
+    ...(stats.mostRecalled.length === 0
       ? []
-      : [
-          "",
-          "Most recalled:",
-          ...top.map((row) => `  ${String(row.recall_count).padStart(4)}  [${row.id}] ${row.text}`),
-        ]),
+      : ["", "Most recalled:", ...stats.mostRecalled.map((m) => row(m.recallCount, `[${m.id}] ${m.text}`))]),
   ].join("\n")
 }
 
@@ -199,5 +185,3 @@ function readStdin(): Promise<string> {
     process.stdin.on("error", finish)
   })
 }
-
-await main(process.argv.slice(2))

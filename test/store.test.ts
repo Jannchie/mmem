@@ -1,32 +1,30 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 
 import { locate, visiblePaths, workspaceKey } from "../src/location.ts"
 import { pendingUpdate, renderContext } from "../src/render.ts"
-import { isEnabled, MemoryError, Store } from "../src/store.ts"
+import { MemoryError, Store } from "../src/store.ts"
+import { scratch } from "./helpers.ts"
 
 let dir: string
+let repo: (name: string) => string
 let store: Store
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "mmem-"))
-  store = Store.open({ db: join(dir, "memory.db"), create: true })!
+  const s = scratch()
+  dir = s.dir
+  repo = s.repo
+  store = Store.open({ db: s.db })!
 })
 afterEach(() => store.close())
 
-function repo(name: string): string {
-  const path = join(dir, name)
-  mkdirSync(join(path, ".git"), { recursive: true })
-  return path
-}
+const start = (session: string, location = locate({})) =>
+  renderContext(location, store.startSession(session, location))
 
 test("memory is off until the database exists", () => {
-  assert.equal(isEnabled({ db: join(dir, "none.db") }), false)
   assert.equal(Store.open({ db: join(dir, "none.db") }), undefined)
-  assert.equal(isEnabled({ db: join(dir, "memory.db") }), true)
 })
 
 test("a workspace is its git root, shared by linked worktrees", () => {
@@ -69,9 +67,9 @@ test("remember, recall and forget stay inside what the location sees", () => {
   )
   assert.deepEqual(store.visible(elsewhere), [])
 
-  assert.throws(() => store.forget(there, local.id), MemoryError)
+  assert.throws(() => store.forget([local.id], { location: there }), MemoryError)
   assert.throws(() => store.remember(elsewhere, { text: "x", replaces: global.id }), MemoryError)
-  store.forget(here, local.id)
+  store.forget([local.id], { location: here })
   assert.deepEqual(
     store.visible(here).map((m) => m.id),
     [global.id],
@@ -86,45 +84,63 @@ test("replacing ends the old memory and keeps the chain", () => {
   const ended = store.get(old.id)!
   assert.equal(ended.endedBy, result.memory.id)
   assert.ok(ended.endedAt)
+  assert.deepEqual(
+    store.history(result.memory.id).replaces.map((m) => m.id),
+    [old.id],
+  )
   assert.throws(() => store.remember(here, { text: "again", replaces: old.id }), MemoryError)
 })
 
-test("the same text twice is one memory", () => {
+test("the same text twice is one memory, from a model or a person", () => {
   const here = locate({})
   const first = store.remember(here, { text: "uses oxfmt" })
   const second = store.remember(here, { text: "  uses oxfmt " })
   assert.equal(second.duplicate, true)
   assert.equal(second.memory.id, first.memory.id)
+  assert.equal(store.supersede([], { path: "default", text: "uses oxfmt" }).id, first.memory.id)
   assert.equal(store.visible(here).length, 1)
   assert.throws(() => store.remember(here, { text: "   " }), MemoryError)
 })
 
 test("search finds Chinese, English and short words; writing returns similar memories", () => {
   const here = locate({ space: "tavern", persona: "kiri" })
+  const paths = visiblePaths(here)
   store.remember(here, { text: "用户养了一只叫麻薯的猫" })
   store.remember(here, { text: "format with oxfmt, never prettier" })
   store.remember(here, { text: "生日是五月" })
 
-  assert.match(store.search(here, "麻薯的")[0]!.text, /麻薯/)
-  assert.match(store.search(here, "oxfmt")[0]!.text, /oxfmt/)
-  assert.match(store.search(here, "生日")[0]!.text, /五月/)
+  assert.match(store.list({ paths, query: "麻薯的" })[0]!.text, /麻薯/)
+  assert.match(store.list({ paths, query: "oxfmt" })[0]!.text, /oxfmt/)
+  assert.match(store.list({ paths, query: "生日" })[0]!.text, /五月/)
+  assert.equal(store.list({ below: "tavern" }).length, 3)
 
   const similar = store.remember(here, { text: "用户的猫叫麻薯，是橘猫" }).similar
   assert.ok(similar.some((m) => m.text.includes("麻薯")))
 })
 
+test("moving and merging end the old memories in one go", () => {
+  const a = store.supersede([], { path: "default/x", text: "alpha" })
+  const b = store.supersede([], { path: "default/x", text: "beta" })
+  const [moved] = store.move([a.id], "default/y")
+  assert.equal(moved!.path, "default/y")
+  const merged = store.supersede([moved!.id, b.id], { path: "default", text: "alpha and beta" })
+  assert.deepEqual(
+    store.list({ below: "default" }).map((m) => m.id),
+    [merged.id],
+  )
+})
+
 test("a session hears only about memories it saw that ended, and nothing when nothing did", () => {
   const here = locate({ cwd: repo("svc") })
   const seen = store.remember(here, { text: "deploy with deploy.sh" }).memory
-  const context = renderContext(store, here, { session: "s1" })
-  assert.match(context, new RegExp(seen.id))
+  assert.match(start("s1", here), new RegExp(seen.id))
 
   // Written after the session started: not seen, so no notice.
   const unseen = store.remember(here, { text: "staging is on port 8080" }).memory
-  store.forget(here, unseen.id)
+  store.forget([unseen.id])
   assert.equal(pendingUpdate(store, "s1"), undefined)
 
-  // Unchanged database: nothing is read beyond the revision, nothing is written.
+  // Unchanged database: nothing is written.
   const rev = store.rev()
   assert.equal(pendingUpdate(store, "s1"), undefined)
   assert.equal(store.rev(), rev)
@@ -137,14 +153,14 @@ test("a session hears only about memories it saw that ended, and nothing when no
   assert.equal(pendingUpdate(store, "s1"), undefined)
 
   // The replacement was shown in the notice, so its own end is news too.
-  store.forget(here, next.id)
+  store.forget([next.id])
   assert.match(pendingUpdate(store, "s1")!, /forgotten/)
 })
 
 test("a session is not told about changes it made itself", () => {
   const here = locate({})
   const memory = store.remember(here, { text: "a" }).memory
-  renderContext(store, here, { session: "s" })
+  start("s", here)
   store.remember(here, { text: "b", replaces: memory.id, session: "s" })
   assert.equal(pendingUpdate(store, "s"), undefined)
 })
@@ -152,23 +168,29 @@ test("a session is not told about changes it made itself", () => {
 test("purge deletes the text, its search entry and its events", () => {
   const here = locate({})
   const memory = store.remember(here, { text: "secret thing to delete" }).memory
-  renderContext(store, here, { session: "s" })
-  assert.equal(store.purge(memory.id), true)
+  start("s", here)
+  store.purge([memory.id])
   assert.equal(store.get(memory.id), undefined)
-  assert.deepEqual(store.search(here, "secret", { ended: true }), [])
-  const events = store.db
-    .prepare("SELECT count(*) AS n FROM memory_events WHERE memory_id = ?")
-    .get(memory.id)
-  assert.equal(Number(events!.n), 0)
+  assert.deepEqual(store.list({ query: "secret", ended: true }), [])
+  assert.deepEqual(store.sessionEvents("s"), [])
 })
 
-test("showing and recalling are counted", () => {
+test("showing and recalling are counted and listed per session", () => {
   const here = locate({})
   const memory = store.remember(here, { text: "counted memory" }).memory
-  renderContext(store, here, { session: "s" })
-  store.record("s", [memory.id], "recalled")
+  start("s", here)
+  store.recall(here, { query: "counted", session: "s" })
   const after = store.get(memory.id)!
   assert.equal(after.shownCount, 1)
   assert.equal(after.recallCount, 1)
   assert.ok(after.lastRecalledAt)
+  assert.deepEqual(
+    store.sessionEvents("s").map((e) => e.kind),
+    ["shown", "recalled"],
+  )
+  assert.deepEqual(
+    store.sessions().map((s) => [s.id, s.shown, s.recalled]),
+    [["s", 1, 1]],
+  )
+  assert.equal(store.stats().totals.live, 1)
 })

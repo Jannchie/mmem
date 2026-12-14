@@ -8,24 +8,27 @@ import StatsView from "./StatsView.vue"
 
 const views = ["Memories", "Sessions", "Stats"] as const
 const view = ref<(typeof views)[number]>("Memories")
-const rev = ref(0)
 const file = ref("")
 
-// One integer tells whether anything changed; views reload when it moves.
+// Polling only moves the shared revision; views reload when it does. Hidden tabs do not poll.
 let timer: ReturnType<typeof setInterval> | undefined
-async function poll() {
-  try {
-    const result = await api.rev()
-    rev.value = result.rev
-    file.value = result.file
-  } catch {}
+const poll = () => {
+  if (document.visibilityState === "visible")
+    void api.rev().then(
+      (result) => (file.value = result.file),
+      () => {},
+    )
 }
 onMounted(() => {
   if (!hasToken) return
-  void poll()
+  poll()
   timer = setInterval(poll, 2000)
+  document.addEventListener("visibilitychange", poll)
 })
-onUnmounted(() => clearInterval(timer))
+onUnmounted(() => {
+  clearInterval(timer)
+  document.removeEventListener("visibilitychange", poll)
+})
 </script>
 
 <template>
@@ -61,8 +64,8 @@ onUnmounted(() => clearInterval(timer))
     <main v-if="!hasToken" class="flex-1 grid place-items-center muted text-sm">
       Open the link that <code class="font-mono mx-1">mmem ui</code> printed: it carries the access token.
     </main>
-    <MemoriesView v-else-if="view === 'Memories'" :rev="rev" class="flex-1 min-h-0" />
-    <SessionsView v-else-if="view === 'Sessions'" :rev="rev" class="flex-1 min-h-0" />
-    <StatsView v-else :rev="rev" class="flex-1 min-h-0" />
+    <MemoriesView v-else-if="view === 'Memories'" class="flex-1 min-h-0" />
+    <SessionsView v-else-if="view === 'Sessions'" class="flex-1 min-h-0" />
+    <StatsView v-else class="flex-1 min-h-0" />
   </div>
 </template>

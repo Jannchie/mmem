@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from "vue"
 
-import { ago, api, type MemoryDetail } from "./api"
+import { ago, api, type EventKind, type MemoryDetail, rev } from "./api"
 
-const props = defineProps<{ id: string; rev: number }>()
-const emit = defineEmits<{ close: []; open: [id: string]; changed: [] }>()
+const props = defineProps<{ id: string }>()
+const emit = defineEmits<{ close: []; open: [id: string] }>()
 
 const detail = ref<MemoryDetail>()
 const text = ref("")
@@ -15,11 +15,7 @@ async function load() {
   text.value = detail.value.memory.text
   path.value = detail.value.memory.path
 }
-watch(
-  () => [props.id, props.rev],
-  () => void load(),
-  { immediate: true },
-)
+watch([() => props.id, rev], () => void load(), { immediate: true })
 
 const dirty = () =>
   detail.value !== undefined &&
@@ -27,25 +23,21 @@ const dirty = () =>
 
 async function save() {
   const next = await api.supersede([props.id], path.value, text.value)
-  emit("changed")
   emit("open", next.id)
 }
 async function forget() {
-  await api.end([props.id])
-  emit("changed")
+  await api.forget([props.id])
 }
 async function restore() {
   await api.restore(props.id)
-  emit("changed")
 }
 async function purge() {
   if (!confirm("Delete this memory for good? Its text and history cannot be recovered.")) return
   await api.purge([props.id])
-  emit("changed")
   emit("close")
 }
 
-const KIND: Record<string, string> = {
+const KIND: Record<EventKind, string> = {
   shown: "shown at start",
   recalled: "recalled",
   similar: "shown as similar",
@@ -137,7 +129,7 @@ const KIND: Record<string, string> = {
         <ol class="list-none m-0 p-0 flex flex-col gap-1">
           <li v-for="(event, index) in detail.events" :key="index" class="flex gap-2">
             <span class="w-20 shrink-0 muted tabular-nums">{{ ago(event.at) }}</span>
-            <span class="flex-1">{{ KIND[event.kind] ?? event.kind }}</span>
+            <span class="flex-1">{{ KIND[event.kind] }}</span>
             <span class="font-mono text-xs muted truncate max-w-28" :title="event.session">{{
               event.session.slice(0, 8)
             }}</span>

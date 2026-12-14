@@ -1,46 +1,13 @@
 import { ref } from "vue"
 
-export type Memory = {
-  id: string
-  path: string
-  text: string
-  createdAt: string
-  source?: string
-  endedAt?: string
-  endedBy?: string
-  shownCount: number
-  recallCount: number
-  lastRecalledAt?: string
-}
+import type { EventKind, Memory, Store } from "../../src/store.ts"
 
-export type TreeRow = { path: string; live: number; ended: number }
-
-export type MemoryDetail = {
-  memory: Memory
-  replacedBy?: Memory
-  replaces: Memory[]
-  events: { session: string; kind: string; at: string }[]
-}
-
-export type SessionRow = {
-  id: string
-  seenAt: string
-  firstAt?: string
-  shown: number
-  recalled: number
-  written: number
-  ended: number
-  notified: number
-}
-
-export type SessionEvent = {
-  kind: string
-  at: string
-  memoryId: string
-  text?: string
-  path?: string
-  endedAt?: string
-}
+export type { EventKind, Memory }
+export type TreeRow = ReturnType<Store["tree"]>[number]
+export type MemoryDetail = ReturnType<Store["history"]>
+export type SessionRow = ReturnType<Store["sessions"]>[number]
+export type SessionEvent = ReturnType<Store["sessionEvents"]>[number]
+export type Stats = ReturnType<Store["stats"]>
 
 const token =
   new URLSearchParams(location.hash.slice(1)).get("token") ?? sessionStorage.getItem("mmem-token") ?? ""
@@ -48,12 +15,16 @@ if (token !== "") {
   sessionStorage.setItem("mmem-token", token)
   history.replaceState(null, "", location.pathname)
 }
+export const hasToken = token !== ""
 
 export const error = ref<string>()
 
-async function call<T>(method: "GET" | "POST", path: string, body?: object): Promise<T> {
+/** The database revision, from every response: views reload when it moves, once, whoever moved it. */
+export const rev = ref(0)
+
+async function call<T>(path: string, body?: object): Promise<T> {
   const response = await fetch(`/api/${path}`, {
-    method,
+    method: body === undefined ? "GET" : "POST",
     headers: { "x-mmem-token": token, ...(body === undefined ? {} : { "content-type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
@@ -62,6 +33,8 @@ async function call<T>(method: "GET" | "POST", path: string, body?: object): Pro
     error.value = data?.error ?? `HTTP ${response.status}`
     throw new Error(error.value)
   }
+  const header = Number(response.headers.get("x-mmem-rev"))
+  if (header > rev.value) rev.value = header
   return data as T
 }
 
@@ -73,24 +46,21 @@ const query = (params: Record<string, string | boolean | undefined>) =>
   ).toString()
 
 export const api = {
-  rev: () => call<{ rev: number; file: string }>("GET", "rev"),
-  tree: () => call<TreeRow[]>("GET", "tree"),
+  rev: () => call<{ file: string }>("rev"),
+  tree: () => call<TreeRow[]>("tree"),
   memories: (params: { path?: string; scope?: string; q?: string; ended?: boolean; unused?: boolean }) =>
-    call<Memory[]>("GET", `memories?${query(params)}`),
-  memory: (id: string) => call<MemoryDetail>("GET", `memory?${query({ id })}`),
-  preview: (path: string) => call<{ text: string }>("GET", `preview?${query({ path })}`),
-  sessions: () => call<SessionRow[]>("GET", "sessions"),
-  session: (id: string) => call<SessionEvent[]>("GET", `session?${query({ id })}`),
-  stats: () => call<any>("GET", "stats"),
-  remember: (path: string, text: string) => call<Memory>("POST", "remember", { path, text }),
-  supersede: (ids: string[], path: string, text: string) =>
-    call<Memory>("POST", "supersede", { ids, path, text }),
-  end: (ids: string[]) => call("POST", "end", { ids }),
-  restore: (id: string) => call("POST", "restore", { id }),
-  purge: (ids: string[]) => call("POST", "purge", { ids }),
+    call<Memory[]>(`memories?${query(params)}`),
+  memory: (id: string) => call<MemoryDetail>(`memory?${query({ id })}`),
+  preview: (path: string) => call<{ text: string }>(`preview?${query({ path })}`),
+  sessions: () => call<SessionRow[]>("sessions"),
+  session: (id: string) => call<SessionEvent[]>(`session?${query({ id })}`),
+  stats: () => call<Stats>("stats"),
+  supersede: (ids: string[], path: string, text: string) => call<Memory>("supersede", { ids, path, text }),
+  move: (ids: string[], path: string) => call<Memory[]>("move", { ids, path }),
+  forget: (ids: string[]) => call("forget", { ids }),
+  restore: (id: string) => call("restore", { id }),
+  purge: (ids: string[]) => call("purge", { ids }),
 }
-
-export const hasToken = token !== ""
 
 export function ago(iso?: string): string {
   if (iso === undefined || iso === null) return "—"

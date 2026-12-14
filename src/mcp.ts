@@ -4,8 +4,9 @@ import { dirname, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 
+import { fromToolCall, processSession, sourceName, text } from "./host.ts"
 import { type Location, locate } from "./location.ts"
-import { pendingUpdate, renderContext, renderGrouped, renderLine } from "./render.ts"
+import { pendingUpdate, renderContext, renderGrouped, renderMemory } from "./render.ts"
 import { MemoryError, Store, type StoreOptions } from "./store.ts"
 
 export type ServeOptions = StoreOptions & {
@@ -101,21 +102,18 @@ type Message = {
  * A Model Context Protocol server over stdio: newline-delimited JSON-RPC, three tools.
  *
  * One process may serve many sessions and projects. A call's session is the host's session id when the
- * host passes one (Codex in `_meta`, Claude Code in the environment); its workspace is the call's `cwd`,
- * the host's workspace in `_meta`, `MMEM_CWD`, the client's first root, or the server's own directory
- * when that looks like a project.
+ * host passes one (see host.ts); its workspace is the call's `cwd`, the host's workspace in `_meta`,
+ * `MMEM_CWD`, the client's first root, or the server's own directory when that looks like a project.
  */
 export function serve(options: ServeOptions = {}): Promise<void> {
   const space = options.space ?? process.env.MMEM_SPACE
   const persona = options.persona ?? process.env.MMEM_PERSONA
   const configuredCwd = options.cwd ?? process.env.MMEM_CWD
   const ownCwd = looksLikeProject(process.cwd(), options.home ?? homedir()) ? process.cwd() : undefined
-  const processSession =
-    process.env.CLAUDE_CODE_SESSION_ID ?? process.env.MMEM_SESSION ?? `mcp-${randomUUID()}`
+  const ownSession = processSession() ?? `mcp-${randomUUID()}`
   let rootCwd: string | undefined
   let clientHasRoots = false
   let source = "mcp"
-  let rootsRequests = 0
   let store: Store | undefined
 
   const open = () => (store ??= Store.open(options))
@@ -123,7 +121,7 @@ export function serve(options: ServeOptions = {}): Promise<void> {
   const send = (message: object) => output.write(`${JSON.stringify(message)}\n`)
   const lines = createInterface({ input: options.input ?? process.stdin, crlfDelay: Infinity })
 
-  const handle = (request: Message): object => {
+  const handle = (request: Message): object | undefined => {
     switch (request.method) {
       case "initialize": {
         clientHasRoots = request.params?.capabilities?.roots !== undefined
@@ -137,10 +135,12 @@ export function serve(options: ServeOptions = {}): Promise<void> {
         const memory = open()
         if (options.instructions !== false && memory !== undefined) {
           const cwd = configuredCwd ?? ownCwd
-          result.instructions = renderContext(memory, locate({ space, persona, cwd }), {
-            session: processSession,
-            note: cwd === undefined ? NO_WORKSPACE : undefined,
-          })
+          const location = locate({ space, persona, cwd })
+          result.instructions = renderContext(
+            location,
+            memory.startSession(ownSession, location),
+            cwd === undefined ? NO_WORKSPACE : undefined,
+          )
         }
         return result
       }
@@ -149,23 +149,18 @@ export function serve(options: ServeOptions = {}): Promise<void> {
       case "tools/list":
         return { tools: TOOLS }
       case "tools/call": {
-        const meta = request.params?._meta ?? {}
         const args = request.params?.arguments ?? {}
-        const turn = meta["x-codex-turn-metadata"]
-        const session = text(meta.sessionId) ?? text(turn?.session_id) ?? processSession
-        const cwd =
-          (text(args.cwd) === undefined ? undefined : resolve(args.cwd)) ??
-          firstKey(turn?.workspaces) ??
-          configuredCwd ??
-          rootCwd ??
-          ownCwd
+        const call = fromToolCall(request.params?._meta)
+        const argCwd = text(args.cwd)
+        const cwd = (argCwd && resolve(argCwd)) ?? call.cwd ?? configuredCwd ?? rootCwd ?? ownCwd
         const memory = open()
         if (memory === undefined)
           return toolResult("Memory is off: no database. Run `mmem init` to turn it on.", true)
-        return callTool(memory, request.params?.name, args, locate({ space, persona, cwd }), session, source)
+        const location = locate({ space, persona, cwd })
+        return callTool(memory, request.params?.name, args, location, call.session ?? ownSession, source)
       }
       default:
-        throw new MethodNotFound(`Method not found: ${request.method}`)
+        return undefined
     }
   }
 
@@ -180,7 +175,7 @@ export function serve(options: ServeOptions = {}): Promise<void> {
     }
     if (message.method === undefined) {
       // A reply to our roots/list: the first local directory becomes the default workspace.
-      if (typeof message.id === "string" && message.id.startsWith("mmem-roots-")) {
+      if (message.id === ROOTS) {
         const uri = message.result?.roots?.find((root: { uri?: string }) =>
           root.uri?.startsWith("file:"),
         )?.uri
@@ -189,19 +184,25 @@ export function serve(options: ServeOptions = {}): Promise<void> {
       return
     }
     if (message.id === undefined || message.id === null) {
-      if (
-        clientHasRoots &&
-        (message.method === "notifications/initialized" ||
-          message.method === "notifications/roots/list_changed")
-      )
-        send({ jsonrpc: "2.0", id: `mmem-roots-${++rootsRequests}`, method: "roots/list" })
+      const rootsChanged =
+        message.method === "notifications/initialized" ||
+        message.method === "notifications/roots/list_changed"
+      if (clientHasRoots && rootsChanged) send({ jsonrpc: "2.0", id: ROOTS, method: "roots/list" })
       return
     }
     try {
-      send({ jsonrpc: "2.0", id: message.id, result: handle(message) })
+      const result = handle(message)
+      send(
+        result === undefined
+          ? {
+              jsonrpc: "2.0",
+              id: message.id,
+              error: { code: -32601, message: `Method not found: ${message.method}` },
+            }
+          : { jsonrpc: "2.0", id: message.id, result },
+      )
     } catch (error) {
-      const code = error instanceof MethodNotFound ? -32601 : -32603
-      send({ jsonrpc: "2.0", id: message.id, error: { code, message: (error as Error).message } })
+      send({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: (error as Error).message } })
     }
   })
   return new Promise((done) =>
@@ -212,7 +213,7 @@ export function serve(options: ServeOptions = {}): Promise<void> {
   )
 }
 
-class MethodNotFound extends Error {}
+const ROOTS = "mmem-roots"
 
 function callTool(
   store: Store,
@@ -227,18 +228,12 @@ function callTool(
     const update = pendingUpdate(store, session)
     const prefix = update === undefined ? "" : `${update}\n\n`
     if (name === "recall") {
-      const query = text(args.query)
-      const memories =
-        query === undefined
-          ? store.visible(location)
-          : store.search(location, query, { ended: args.ended === true, limit: 20 })
-      store.record(
+      const memories = store.recall(location, {
+        query: text(args.query),
+        ended: args.ended === true,
         session,
-        memories.map((memory) => memory.id),
-        query === undefined ? "shown" : "recalled",
-      )
-      const body = memories.length === 0 ? "No memories found." : renderGrouped(memories)
-      return toolResult(`${prefix}${body}`)
+      })
+      return toolResult(`${prefix}${memories.length === 0 ? "No memories found." : renderGrouped(memories)}`)
     }
     if (name === "remember") {
       const result = store.remember(location, {
@@ -249,9 +244,7 @@ function callTool(
         source,
       })
       const lines = [
-        result.duplicate
-          ? `Already remembered: ${renderLine(result.memory).slice(2)}`
-          : `Saved at ${result.memory.path}: ${renderLine(result.memory).slice(2)}`,
+        `${result.duplicate ? "Already remembered" : `Saved at ${result.memory.path}`}: ${renderMemory(result.memory)}`,
       ]
       if (result.replaced !== undefined)
         lines.push(`It replaces [${result.replaced.id}] ${result.replaced.text}`)
@@ -259,13 +252,13 @@ function callTool(
         lines.push(
           "",
           "Similar memories; replace or forget any this one makes outdated:",
-          ...result.similar.map(renderLine),
+          ...result.similar.map((memory) => `- ${renderMemory(memory)}`),
         )
       return toolResult(`${prefix}${lines.join("\n")}`)
     }
     if (name === "forget") {
-      const memory = store.forget(location, String(args.id ?? ""), { session })
-      return toolResult(`${prefix}Forgot [${memory.id}] ${memory.text}`)
+      const [memory] = store.forget([String(args.id ?? "")], { location, session })
+      return toolResult(`${prefix}Forgot [${memory!.id}] ${memory!.text}`)
     }
     return toolResult(`Unknown tool: ${name}`, true)
   } catch (error) {
@@ -275,23 +268,9 @@ function callTool(
 }
 
 function toolResult(body: string, isError = false): object {
-  const result: Record<string, unknown> = { content: [{ type: "text", text: body }] }
-  if (isError) result.isError = true
-  return result
-}
-
-function sourceName(client: unknown): string {
-  if (client === "codex-mcp-client") return "codex"
-  return typeof client === "string" && client !== "" ? client : "mcp"
-}
-
-function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value : undefined
-}
-
-function firstKey(value: unknown): string | undefined {
-  if (value === null || typeof value !== "object") return undefined
-  return Object.keys(value)[0]
+  return isError
+    ? { content: [{ type: "text", text: body }], isError }
+    : { content: [{ type: "text", text: body }] }
 }
 
 /** A host that starts its servers in the home directory or at a drive root has not said where it works. */

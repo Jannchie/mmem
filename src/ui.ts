@@ -5,17 +5,17 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join, normalize } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { visiblePaths } from "./location.ts"
+import { locationAt, visiblePaths } from "./location.ts"
 import { renderContext } from "./render.ts"
-import { type Memory, MemoryError, Store, type StoreOptions } from "./store.ts"
+import { MemoryError, Store, type StoreOptions } from "./store.ts"
 
 export type UiOptions = StoreOptions & {
   port?: number
   /** Open the browser once listening. Default true. */
   open?: boolean
-  /** Where the built pages are. Defaults to `ui/` beside this module. */
-  assets?: string
 }
+
+const ASSETS = fileURLToPath(new URL("./ui/", import.meta.url))
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -28,13 +28,12 @@ const TYPES: Record<string, string> = {
 /**
  * The memory manager: a local web server on 127.0.0.1. Pages are public, the JSON API is not: each call
  * needs the token printed in the URL, and a Host header naming this server, so no other web page can read
- * or change memory through the browser.
+ * or change memory through the browser. Every API response carries the database revision in `x-mmem-rev`.
  */
 export async function startUi(options: UiOptions = {}): Promise<{ url: string; close: () => Promise<void> }> {
   const store = Store.open(options)
   if (store === undefined) throw new MemoryError("Memory is off: no database. Run `mmem init` first.")
   const token = randomBytes(18).toString("base64url")
-  const assets = options.assets ?? fileURLToPath(new URL("./ui/", import.meta.url))
   let port = 0
 
   const server = createServer(async (request, response) => {
@@ -43,16 +42,14 @@ export async function startUi(options: UiOptions = {}): Promise<{ url: string; c
       if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`)
         return send(response, 403, { error: "Bad host" })
       const url = new URL(request.url ?? "/", `http://${host}`)
-      if (url.pathname.startsWith("/api/")) {
-        if (!sameToken(request.headers["x-mmem-token"], token))
-          return send(response, 401, { error: "Bad token" })
-        const body = request.method === "POST" ? await readJson(request) : {}
-        return send(response, 200, api(store, request.method ?? "GET", url, body))
-      }
-      return await serveFile(response, assets, url.pathname)
+      if (!url.pathname.startsWith("/api/")) return await serveFile(response, url.pathname)
+      if (!sameToken(request.headers["x-mmem-token"], token))
+        return send(response, 401, { error: "Bad token" })
+      const body = request.method === "POST" ? await readJson(request) : {}
+      const result = api(store, `${request.method} ${url.pathname}`, url.searchParams, body)
+      send(response, 200, result, store.rev())
     } catch (error) {
-      if (error instanceof MemoryError) return send(response, 409, { error: error.message })
-      send(response, 500, { error: (error as Error).message })
+      send(response, error instanceof MemoryError ? 409 : 500, { error: (error as Error).message })
     }
   })
 
@@ -72,156 +69,56 @@ export async function startUi(options: UiOptions = {}): Promise<{ url: string; c
   }
 }
 
-function api(store: Store, method: string, url: URL, body: Record<string, any>): unknown {
-  const route = `${method} ${url.pathname}`
-  const q = url.searchParams
+function api(store: Store, route: string, q: URLSearchParams, body: Record<string, any>): unknown {
   switch (route) {
     case "GET /api/rev":
-      return { rev: store.rev(), file: store.file }
+      return { file: store.file }
     case "GET /api/tree":
-      return store.db
-        .prepare(
-          `SELECT path, sum(ended_at IS NULL) AS live, sum(ended_at IS NOT NULL) AS ended
-           FROM memories GROUP BY path ORDER BY path`,
-        )
-        .all()
-        .map((row) => ({ path: String(row.path), live: Number(row.live), ended: Number(row.ended) }))
-    case "GET /api/memories":
-      return listMemories(store, q)
-    case "GET /api/memory": {
-      const id = q.get("id") ?? ""
-      const memory = store.get(id)
-      if (memory === undefined) throw new MemoryError(`No memory [${id}].`)
-      const replaced = store.db.prepare("SELECT id FROM memories WHERE ended_by = ? ORDER BY rowid").all(id)
-      const events = store.db
-        .prepare(
-          "SELECT session, kind, at FROM memory_events WHERE memory_id = ? ORDER BY rowid DESC LIMIT 200",
-        )
-        .all(id)
-      return {
-        memory,
-        replacedBy:
-          memory.endedBy === undefined || memory.endedBy === "forget" ? undefined : store.get(memory.endedBy),
-        replaces: replaced.map((row) => store.get(String(row.id))!),
-        events,
-      }
+      return store.tree()
+    case "GET /api/memories": {
+      const path = q.get("path") || undefined
+      const scope = q.get("scope")
+      return store.list({
+        below: path !== undefined && scope === "below" ? path : undefined,
+        paths:
+          path === undefined || scope === "below"
+            ? undefined
+            : scope === "visible"
+              ? visiblePaths(locationAt(path))
+              : [path],
+        query: q.get("q") ?? undefined,
+        ended: q.get("ended") === "1",
+        unused: q.get("unused") === "1",
+      })
     }
+    case "GET /api/memory":
+      return store.history(q.get("id") ?? "")
     case "GET /api/preview": {
-      const path = q.get("path") ?? "default"
-      const space = q.get("space") ?? path.split("/")[0]!
-      return { text: renderContext(store, { space, path }) }
+      const location = locationAt(q.get("path") ?? "")
+      return { text: renderContext(location, store.visible(location)) }
     }
     case "GET /api/sessions":
-      return store.db
-        .prepare(
-          `SELECT s.id, s.seen_at AS seenAt,
-             sum(e.kind = 'shown') AS shown, sum(e.kind = 'recalled') AS recalled,
-             sum(e.kind = 'written') AS written, sum(e.kind IN ('replaced', 'forgotten')) AS ended,
-             sum(e.kind = 'notified') AS notified, min(e.at) AS firstAt
-           FROM sessions s LEFT JOIN memory_events e ON e.session = s.id
-           GROUP BY s.id ORDER BY s.seen_at DESC LIMIT 200`,
-        )
-        .all()
+      return store.sessions()
     case "GET /api/session":
-      return store.db
-        .prepare(
-          `SELECT e.kind, e.at, e.memory_id AS memoryId, m.text, m.path, m.ended_at AS endedAt
-           FROM memory_events e LEFT JOIN memories m ON m.id = e.memory_id
-           WHERE e.session = ? ORDER BY e.rowid`,
-        )
-        .all(q.get("id") ?? "")
+      return store.sessionEvents(q.get("id") ?? "")
     case "GET /api/stats":
-      return stats(store)
-    case "POST /api/remember":
-      return store.supersede([], {
-        text: String(body.text ?? ""),
-        path: String(body.path ?? ""),
-        source: "ui",
-      })
+      return store.stats()
     case "POST /api/supersede":
-      return store.supersede(ids(body.ids), {
+      return store.supersede(Array.isArray(body.ids) ? body.ids.map(String) : [], {
         text: String(body.text ?? ""),
         path: String(body.path ?? ""),
         source: "ui",
       })
-    case "POST /api/end":
-      store.end(ids(body.ids))
-      return { ok: true }
+    case "POST /api/move":
+      return store.move(ids(body.ids), String(body.path ?? ""), "ui")
+    case "POST /api/forget":
+      return store.forget(ids(body.ids))
     case "POST /api/restore":
-      store.restore(String(body.id ?? ""))
-      return { ok: true }
+      return store.restore(String(body.id ?? ""))
     case "POST /api/purge":
-      for (const id of ids(body.ids)) store.purge(id)
-      return { ok: true }
+      return store.purge(ids(body.ids))
     default:
       throw new MemoryError(`No route ${route}`)
-  }
-}
-
-function listMemories(store: Store, q: URLSearchParams): Memory[] {
-  const path = q.get("path") ?? ""
-  const scope = q.get("scope") ?? "here"
-  const ended = q.get("ended") === "1"
-  const query = (q.get("q") ?? "").trim()
-  const where: string[] = []
-  const args: (string | number)[] = []
-  if (path !== "") {
-    if (scope === "below") {
-      where.push("(m.path = ? OR m.path LIKE ? ESCAPE '\\')")
-      args.push(path, `${path.replace(/[\\%_]/g, "\\$&")}/%`)
-    } else if (scope === "visible") {
-      const paths = visiblePaths({ space: path.split("/")[0]!, path })
-      where.push(`m.path IN (${paths.map(() => "?").join(", ")})`)
-      args.push(...paths)
-    } else {
-      where.push("m.path = ?")
-      args.push(path)
-    }
-  }
-  if (!ended) where.push("m.ended_at IS NULL")
-  if (q.get("unused") === "1") where.push("m.recall_count = 0")
-  let from = "memories m"
-  let order = "m.rowid DESC"
-  if (query !== "") {
-    const long = query.split(/\s+/).filter((term) => [...term].length >= 3)
-    if (long.length > 0) {
-      from = "memories_fts JOIN memories m ON m.rowid = memories_fts.rowid"
-      where.push("memories_fts MATCH ?")
-      args.push(long.map((term) => `"${term.replaceAll('"', '""')}"`).join(" OR "))
-      order = "bm25(memories_fts)"
-    } else {
-      where.push("m.text LIKE ? ESCAPE '\\'")
-      args.push(`%${query.replace(/[\\%_]/g, "\\$&")}%`)
-    }
-  }
-  const sql = `SELECT m.id FROM ${from} ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT 1000`
-  return store.db
-    .prepare(sql)
-    .all(...args)
-    .map((row) => store.get(String(row.id))!)
-}
-
-function stats(store: Store) {
-  const all = <T>(sql: string) => store.db.prepare(sql).all() as T[]
-  return {
-    totals: store.db
-      .prepare(
-        `SELECT sum(ended_at IS NULL) AS live, sum(ended_at IS NOT NULL) AS ended,
-           sum(ended_at IS NULL AND recall_count = 0) AS neverRecalled,
-           (SELECT count(*) FROM sessions) AS sessions
-         FROM memories`,
-      )
-      .get(),
-    perDay: all(
-      `SELECT created_at AS day, count(*) AS written FROM memories GROUP BY created_at ORDER BY created_at DESC LIMIT 60`,
-    ),
-    sources: all(
-      `SELECT coalesce(source, '?') AS source, count(*) AS n FROM memories GROUP BY 1 ORDER BY n DESC`,
-    ),
-    mostRecalled: all(
-      `SELECT id, path, text, recall_count AS recallCount FROM memories
-       WHERE ended_at IS NULL AND recall_count > 0 ORDER BY recall_count DESC LIMIT 10`,
-    ),
   }
 }
 
@@ -237,16 +134,16 @@ function sameToken(header: string | string[] | undefined, token: string): boolea
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-async function serveFile(response: ServerResponse, root: string, pathname: string) {
+async function serveFile(response: ServerResponse, pathname: string) {
   const relative = normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, "")
   if (relative.startsWith("..")) return send(response, 404, { error: "Not found" })
-  const file = join(root, relative === "" ? "index.html" : relative)
+  const file = join(ASSETS, relative === "" ? "index.html" : relative)
   let data: Buffer
   try {
     data = await readFile(file)
   } catch {
     // Unknown paths are the single page's, so a reload on any view works.
-    data = await readFile(join(root, "index.html")).catch(() =>
+    data = await readFile(join(ASSETS, "index.html")).catch(() =>
       Buffer.from("mmem ui is not built. Run `pnpm build`."),
     )
     response.writeHead(200, { "content-type": TYPES[".html"]!, "cache-control": "no-store" })
@@ -259,10 +156,11 @@ async function serveFile(response: ServerResponse, root: string, pathname: strin
   response.end(data)
 }
 
-function send(response: ServerResponse, status: number, body: unknown) {
+function send(response: ServerResponse, status: number, body: unknown, rev?: number) {
   response.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
+    ...(rev === undefined ? {} : { "x-mmem-rev": String(rev) }),
   })
   response.end(JSON.stringify(body ?? null))
 }

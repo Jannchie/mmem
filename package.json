@@ -33,7 +33,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && vite build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && vue-tsc -p ui",
     "test": "node --test test/*.test.ts",
     "format": "oxfmt",
     "dev:ui": "vite",
@@ -47,7 +47,8 @@
     "typescript": "^5.9.0",
     "unocss": "^66.14.0",
     "vite": "^8.4.3",
-    "vue": "^3.5.47"
+    "vue": "^3.5.47",
+    "vue-tsc": "^3.4.1"
   },
   "engines": {
     "node": ">=22.16"

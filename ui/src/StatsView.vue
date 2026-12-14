@@ -1,17 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue"
 
-import { api } from "./api"
+import { api, rev, type Stats } from "./api"
 
-const props = defineProps<{ rev: number }>()
-const stats = ref<any>()
-watch(
-  () => props.rev,
-  async () => (stats.value = await api.stats()),
-  { immediate: true },
-)
+const stats = ref<Stats>()
+watch(rev, async () => (stats.value = await api.stats()), { immediate: true })
 
-const days = computed(() => [...(stats.value?.perDay ?? [])].reverse() as { day: string; written: number }[])
+const days = computed(() => [...(stats.value?.perDay ?? [])].reverse())
 const peak = computed(() => Math.max(1, ...days.value.map((day) => day.written)))
 const tiles = computed(() => [
   ["Live", stats.value?.totals.live ?? 0],
