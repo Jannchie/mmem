@@ -162,8 +162,8 @@ test("the persona, space and session are fixed by the host, not the model", asyn
 
   const store = Store.open({ db })!
   assert.deepEqual(
-    store.sessionEvents("host-1").map((e) => e.kind),
-    ["written"],
+    store.sessions().map((s) => [s.id, s.written]),
+    [["host-1", 1]],
   )
   store.close()
 })

@@ -9,14 +9,16 @@ import { MemoryError, Store } from "../src/store.ts"
 import { scratch } from "./helpers.ts"
 
 let dir: string
+let db: string
 let repo: (name: string) => string
 let store: Store
 
 beforeEach(() => {
   const s = scratch()
   dir = s.dir
+  db = s.db
   repo = s.repo
-  store = Store.open({ db: s.db })!
+  store = Store.open({ db })!
 })
 afterEach(() => store.close())
 
@@ -181,6 +183,18 @@ test("a session runs the model's tool calls and answers in text", () => {
   assert.equal(s.call("forget", { id }).isError, true)
   assert.deepEqual(s.call("recall"), { text: "No memories found.", isError: false })
   assert.deepEqual(s.call("dance"), { text: "Unknown tool: dance", isError: true })
+})
+
+test("a session that never started is known from the first memory it is given", () => {
+  const here = locate({})
+  const s = session("tools-only", here)
+  const id = /\[(\w{6})\]/.exec(s.call("remember", { text: "deploys on fridays" }).text)![1]!
+  assert.deepEqual(
+    store.sessions().map((row) => [row.id, row.written]),
+    [["tools-only", 1]],
+  )
+  store.forget([id])
+  assert.match(s.update()!, new RegExp(`\\[${id}\\] deploys on fridays: forgotten`))
 })
 
 test("a refused tool call still tells the session what changed", () => {

@@ -120,9 +120,7 @@ export class Store {
       const memories = this.visible(location)
       const rev = this.rev()
       this.record(session, memories, "shown", rev)
-      this.sql(
-        "INSERT INTO sessions (id, checked_rev, seen_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET checked_rev = excluded.checked_rev, seen_at = excluded.seen_at",
-      ).run(session, rev, new Date().toISOString())
+      this.seen(session, rev, true)
       return memories
     })
   }
@@ -247,11 +245,7 @@ export class Store {
         ...SEEN,
         session,
       )
-      this.sql("UPDATE sessions SET checked_rev = ?, seen_at = ? WHERE id = ?").run(
-        current,
-        new Date().toISOString(),
-        session,
-      )
+      this.seen(session, current, true)
       if (ended.length === 0) return undefined
       const changes = ended.map((memory) => ({ memory, replacement: this.latest(memory) }))
       const shown = changes.flatMap((change) =>
@@ -460,6 +454,7 @@ export class Store {
     this.transaction(() => {
       const at = new Date().toISOString()
       const now = rev ?? this.rev()
+      this.seen(session, now)
       const insert = this.sql(
         "INSERT INTO memory_events (memory_id, session, kind, at, rev) VALUES (?, ?, ?, ?, ?)",
       )
@@ -473,6 +468,17 @@ export class Store {
           ).run(at, memory.id)
       }
     })
+  }
+
+  /**
+   * Marks the session as here now. One new to mmem begins at `rev`, having seen nothing older; a known
+   * one moves up to `rev` only with `checked`.
+   */
+  private seen(session: string, rev: number, checked = false) {
+    this.sql(
+      `INSERT INTO sessions (id, checked_rev, seen_at) VALUES (?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET seen_at = excluded.seen_at${checked ? ", checked_rev = excluded.checked_rev" : ""}`,
+    ).run(session, rev, new Date().toISOString())
   }
 
   /** Follows replacements to the memory that stands now; none when the chain ends in forgetting. */

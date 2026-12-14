@@ -66,7 +66,8 @@ Results list memories as `- [id] YYYY-MM-DD text (source)`, grouped under `## pa
 
 A session is the host's id for one conversation. mmem records an event whenever a memory's text enters
 the session's context: `shown` (start), `recalled`, `similar`, `notified`, `written`; and `replaced` /
-`forgotten` when the session ends one itself.
+`forgotten` when the session ends one itself. A session is known from its start or its first event,
+whichever comes first, and its `checked_rev` begins at the revision of that moment.
 
 At session start the host injects every visible memory and records them as `shown`. Afterwards, before a
 turn, it asks for changes:
