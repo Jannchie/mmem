@@ -5,7 +5,7 @@ database; the model decides what is worth remembering, and each session is told 
 has changed.
 
 ```sh
-npm i -g mmem
+npm i -g @jannchie/mmem
 mmem init        # creates ~/.agents/memory.db; memory is on while it exists
 mmem ui          # browse, search, edit, merge and audit memories in the browser
 ```
@@ -71,7 +71,7 @@ A `Session` is one conversation's memory: it gives you the text to put in front 
 the model's tool calls, and keeps track of what the model has seen.
 
 ```ts
-import { locate, Session, Store, TOOLS } from "mmem"
+import { locate, Session, Store, TOOLS } from "@jannchie/mmem"
 
 const store = Store.open()! // undefined while memory is off
 const memory = new Session(store, {

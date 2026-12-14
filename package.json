@@ -1,5 +1,5 @@
 {
-  "name": "mmem",
+  "name": "@jannchie/mmem",
   "version": "0.1.0",
   "description": "Memory shared by your agents: SQLite, MCP, hooks and a web UI to manage it",
   "keywords": [
