@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs"
 import { parseArgs } from "node:util"
 
-import { fromHook } from "./host.ts"
+import { fromHook, processSession } from "./host.ts"
 import { locate } from "./location.ts"
 import { renderContext, renderGrouped } from "./render.ts"
 import { Session } from "./session.ts"
@@ -51,6 +51,8 @@ try {
 }
 const { values: flags, positionals } = parsed
 const [command, ...rest] = positionals
+// Where a session stands is the host's to say: as a command, mmem takes it from flags and the
+// environment here; as a library, only from arguments.
 const space = flags.space ?? process.env.MMEM_SPACE
 const persona = flags.persona ?? process.env.MMEM_PERSONA
 
@@ -88,7 +90,15 @@ else
       break
     case "mcp": {
       const { serve } = await import("./mcp.ts")
-      await serve({ version: version(), space, persona, instructions: !flags["no-instructions"] })
+      await serve({
+        version: version(),
+        space,
+        persona,
+        // For a host that starts its servers somewhere else than where it works.
+        cwd: process.env.MMEM_CWD,
+        session: processSession(),
+        instructions: !flags["no-instructions"],
+      })
       break
     }
     case "ui": {

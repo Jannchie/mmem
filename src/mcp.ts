@@ -4,18 +4,20 @@ import { dirname, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 
-import { fromToolCall, processSession, sourceName, text } from "./host.ts"
+import { fromToolCall, sourceName, text } from "./host.ts"
 import { locate } from "./location.ts"
 import { Session, TOOLS } from "./session.ts"
 import { Store, type StoreOptions } from "./store.ts"
 
 export type ServeOptions = StoreOptions & {
-  /** The space every call is confined to. Defaults to `MMEM_SPACE`, then `default`. */
+  /** The space every call is confined to. Default `default`. */
   space?: string
-  /** The persona every call speaks as. Defaults to `MMEM_PERSONA`. */
+  /** The persona every call speaks as. */
   persona?: string
-  /** The workspace calls default to. Defaults to `MMEM_CWD`. */
+  /** The workspace of calls that name none. */
   cwd?: string
+  /** The session of calls that name none: the host's id for the conversation this process serves. */
+  session?: string
   /** Put the memory in the server's `instructions`, for hosts that show them to the model. Default true. */
   instructions?: boolean
   version?: string
@@ -53,14 +55,12 @@ type Message = {
  *
  * One process may serve many sessions and projects. A call's session is the host's session id when the
  * host passes one (see host.ts); its workspace is the call's `cwd`, the host's workspace in `_meta`,
- * `MMEM_CWD`, the client's first root, or the server's own directory when that looks like a project.
+ * the `cwd` option, the client's first root, or the server's own directory when that looks like a project.
  */
 export function serve(options: ServeOptions = {}): Promise<void> {
-  const space = options.space ?? process.env.MMEM_SPACE
-  const persona = options.persona ?? process.env.MMEM_PERSONA
-  const configuredCwd = options.cwd ?? process.env.MMEM_CWD
+  const { space, persona } = options
   const ownCwd = looksLikeProject(process.cwd(), options.home ?? homedir()) ? process.cwd() : undefined
-  const ownSession = processSession() ?? `mcp-${randomUUID()}`
+  const ownSession = options.session ?? `mcp-${randomUUID()}`
   let rootCwd: string | undefined
   let clientHasRoots = false
   let source = "mcp"
@@ -86,7 +86,7 @@ export function serve(options: ServeOptions = {}): Promise<void> {
         }
         const memory = open()
         if (options.instructions !== false && memory !== undefined) {
-          const cwd = configuredCwd ?? ownCwd
+          const cwd = options.cwd ?? ownCwd
           result.instructions = session(memory, ownSession, cwd).start(
             cwd === undefined ? NO_WORKSPACE : undefined,
           )
@@ -101,7 +101,7 @@ export function serve(options: ServeOptions = {}): Promise<void> {
         const args = request.params?.arguments ?? {}
         const call = fromToolCall(request.params?._meta)
         const argCwd = text(args.cwd)
-        const cwd = (argCwd && resolve(argCwd)) ?? call.cwd ?? configuredCwd ?? rootCwd ?? ownCwd
+        const cwd = (argCwd && resolve(argCwd)) ?? call.cwd ?? options.cwd ?? rootCwd ?? ownCwd
         const memory = open()
         if (memory === undefined)
           return toolResult("Memory is off: no database. Run `mmem init` to turn it on.", true)

@@ -17,7 +17,7 @@ export function fromHook(input: Record<string, unknown>): HookInput {
   return { session: text(input.session_id), cwd: text(input.cwd), resumed: input.source === "resume" }
 }
 
-/** The session the whole MCP server process belongs to, when the host says so in its environment. */
+/** The session a whole process belongs to, when the host that started it says so in its environment. */
 export function processSession(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return env.CLAUDE_CODE_SESSION_ID ?? env.MMEM_SESSION
 }

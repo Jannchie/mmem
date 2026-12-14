@@ -142,9 +142,16 @@ test("instructions carry the memory, and a later tool call carries what changed"
   await server.close()
 })
 
-test("the persona and space are fixed by the host, not the model", async () => {
+test("the persona, space and session are fixed by the host, not the model", async () => {
   const { db, dir } = setup()
-  const server = client({ db, home: dir, space: "tavern", persona: "小雪", instructions: false })
+  const server = client({
+    db,
+    home: dir,
+    space: "tavern",
+    persona: "小雪",
+    session: "host-1",
+    instructions: false,
+  })
   await server.request("initialize", {
     protocolVersion: "2025-06-18",
     capabilities: {},
@@ -152,4 +159,11 @@ test("the persona and space are fixed by the host, not the model", async () => {
   })
   assert.match(await server.call("remember", { text: "用户喜欢猫" }), /Saved at tavern\/小雪/)
   await server.close()
+
+  const store = Store.open({ db })!
+  assert.deepEqual(
+    store.sessionEvents("host-1").map((e) => e.kind),
+    ["written"],
+  )
+  store.close()
 })
