@@ -1,0 +1,110 @@
+import { readFileSync, statSync } from "node:fs"
+import { basename, dirname, join, resolve } from "node:path"
+
+export const DEFAULT_SPACE = "default"
+
+/**
+ * Where a session stands. The space is a hard boundary the host sets and the model cannot leave; the
+ * path below it says where in that space the session is: a persona, a workspace, both, or neither.
+ */
+export type Location = {
+  /** The space: the first segments of every path this session can see or write. */
+  space: string
+  /** `space`, then the persona and the workspace when there are any. */
+  path: string
+}
+
+export type Where = {
+  space?: string
+  persona?: string
+  cwd?: string
+}
+
+export function locate(where: Where = {}): Location {
+  const space = normalizePath(where.space ?? "") || DEFAULT_SPACE
+  const segments = [space]
+  if (where.persona !== undefined && where.persona.trim() !== "") segments.push(safeName(where.persona))
+  if (where.cwd !== undefined && where.cwd.trim() !== "") segments.push(workspaceKey(where.cwd))
+  return { space, path: segments.join("/") }
+}
+
+/** The paths a session at `location` sees: its own and every ancestor up to the space, root first. */
+export function visiblePaths(location: Location): string[] {
+  const paths = [location.space]
+  const rest = location.path.slice(location.space.length).split("/").filter(Boolean)
+  let path = location.space
+  for (const segment of rest) {
+    path = `${path}/${segment}`
+    paths.push(path)
+  }
+  return paths
+}
+
+/** A path written by a host or a user: segments made safe, empty ones dropped. */
+export function normalizePath(path: string): string {
+  return path
+    .split(/[/\\]+/)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment !== "")
+    .map(safeName)
+    .join("/")
+}
+
+/**
+ * The directory a workspace's memory belongs to: the main worktree of the git repository containing
+ * `cwd` (linked worktrees share it), or `cwd` itself outside git.
+ */
+export function findProjectRoot(cwd: string): string {
+  const start = resolve(cwd)
+  let dir = start
+  for (;;) {
+    const dotGit = join(dir, ".git")
+    const stat = statOrUndefined(dotGit)
+    if (stat?.isDirectory()) return dir
+    if (stat?.isFile()) return mainWorktree(dir, dotGit) ?? dir
+    const parent = dirname(dir)
+    if (parent === dir) return start
+    dir = parent
+  }
+}
+
+/** The workspace's directory name, made safe as a path segment. */
+export function workspaceKey(cwd: string): string {
+  return safeName(basename(findProjectRoot(cwd)))
+}
+
+/** Lowercased, with whitespace, path separators and characters file systems refuse turned into `-`. */
+export function safeName(name: string): string {
+  const safe = name
+    .toLowerCase()
+    .replace(/[\s<>:"/\\|?*\u0000-\u001f]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "")
+  return safe === "" ? "_" : safe
+}
+
+function mainWorktree(dir: string, dotGit: string): string | undefined {
+  const match = /^gitdir:\s*(.+?)\s*$/m.exec(readText(dotGit))
+  if (match?.[1] === undefined) return undefined
+  const gitDir = resolve(dir, match[1])
+  const commonDir = readText(join(gitDir, "commondir")).trim()
+  // No commondir: a submodule, whose own directory is the project.
+  if (commonDir === "") return undefined
+  const common = resolve(gitDir, commonDir)
+  return basename(common) === ".git" ? dirname(common) : undefined
+}
+
+function readText(path: string): string {
+  try {
+    return readFileSync(path, "utf8")
+  } catch {
+    return ""
+  }
+}
+
+function statOrUndefined(path: string) {
+  try {
+    return statSync(path)
+  } catch {
+    return undefined
+  }
+}

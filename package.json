@@ -1,0 +1,56 @@
+{
+  "name": "mmem",
+  "version": "0.1.0",
+  "description": "Memory shared by your agents: SQLite, MCP, hooks and a web UI to manage it",
+  "keywords": [
+    "agent",
+    "claude-code",
+    "codex",
+    "llm",
+    "mcp",
+    "memory"
+  ],
+  "license": "MIT",
+  "author": "Jannchie",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Jannchie/mmem.git"
+  },
+  "bin": {
+    "mmem": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "SPEC.md"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "format": "oxfmt",
+    "dev:ui": "vite",
+    "prepack": "pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@unocss/preset-wind4": "^66.14.0",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "oxfmt": "latest",
+    "typescript": "^5.9.0",
+    "unocss": "^66.14.0",
+    "vite": "^8.4.3",
+    "vue": "^3.5.47"
+  },
+  "engines": {
+    "node": ">=22.16"
+  },
+  "packageManager": "pnpm@10.30.1"
+}
