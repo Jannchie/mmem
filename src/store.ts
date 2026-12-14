@@ -48,7 +48,7 @@ export type Filter = {
 }
 
 export type StoreOptions = {
-  /** The database file. Defaults to `MMEM_DB`, then `~/.agents/memory.db`. */
+  /** The database file. Defaults to `MMEM_DB`, then `~/.mmem/memory.db`. */
   db?: string
   /** Home directory for the default location. */
   home?: string
@@ -64,7 +64,7 @@ const SESSION_DAYS = 30
 export function databasePath(options: StoreOptions = {}): string {
   if (options.db !== undefined) return resolve(options.db)
   if (options.home === undefined && process.env.MMEM_DB) return resolve(process.env.MMEM_DB)
-  return join(options.home ?? homedir(), ".agents", "memory.db")
+  return join(options.home ?? homedir(), ".mmem", "memory.db")
 }
 
 export class Store {

@@ -12,7 +12,7 @@ harnesses can read and write one memory.
 
 ## Storage
 
-One SQLite database, default `~/.agents/memory.db`, overridden by `MMEM_DB`. Memory is on when the file
+One SQLite database, default `~/.mmem/memory.db`, overridden by `MMEM_DB`. Memory is on when the file
 exists. WAL mode; every write is one `BEGIN IMMEDIATE` transaction.
 
 ```sql

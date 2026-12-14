@@ -29,7 +29,7 @@ Options:
   --json                hook: wrap the output as hookSpecificOutput.additionalContext
   --no-instructions     mcp: leave the memory out of the server's instructions
 
-Database: MMEM_DB, default ~/.agents/memory.db`
+Database: MMEM_DB, default ~/.mmem/memory.db`
 
 let parsed
 try {

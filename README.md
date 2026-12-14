@@ -6,7 +6,7 @@ has changed.
 
 ```sh
 npm i -g @jannchie/mmem
-mmem init        # creates ~/.agents/memory.db; memory is on while it exists
+mmem init        # creates ~/.mmem/memory.db; memory is on while it exists
 mmem ui          # browse, search, edit, merge and audit memories in the browser
 ```
 
