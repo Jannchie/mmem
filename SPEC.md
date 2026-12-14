@@ -86,7 +86,8 @@ Memories you have seen have changed since:
 </mmem-update>
 ```
 
-After compaction or `/clear`, the host injects everything again. A resumed session gets only the notice.
+After compaction or `/clear`, the host injects everything again. A resumed session gets only the notice,
+unless mmem has no record of it (pruned, or older than mmem): then it gets everything, as a new one would.
 
 A session is seen (`seen_at`) when it starts, at each of its events, and when its `checked_rev` advances.
 Whenever a session starts, sessions unseen for 30 days are deleted with their events; the counters on

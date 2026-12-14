@@ -94,6 +94,14 @@ export class Session {
   }
 
   /**
+   * For a resumed conversation: only what changed, as it still holds what it was shown. A conversation
+   * mmem has no record of (pruned, or older than mmem) gets everything, as if it were starting.
+   */
+  resume(note?: string): string | undefined {
+    return this.store.knows(this.id) ? this.update() : this.start(note)
+  }
+
+  /**
    * Runs one of `TOOLS` for the model and answers in text. A pending notice comes first, also before a
    * refusal, so the model never acts on what has ended unawares.
    */

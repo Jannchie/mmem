@@ -144,7 +144,7 @@ async function hook() {
       const session = new Session(store, { id: input.session, location })
       // A resumed session still holds what it was shown: tell it only what changed, keeping history
       // append-only. A new, cleared or compacted one has lost it and gets everything again.
-      out = flags.turn || input.resumed ? session.update() : session.start()
+      out = flags.turn ? session.update() : input.resumed ? session.resume() : session.start()
     }
   } finally {
     store.close()

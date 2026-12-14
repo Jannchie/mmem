@@ -269,3 +269,14 @@ test("sessions unseen for 30 days go with their events when another starts; the 
   assert.equal(store.sessionEvents("recent").length, 1)
   assert.equal(store.get(memory.id)!.shownCount, 3)
 })
+
+test("resuming a known session gives only what changed; an unknown one gets everything", () => {
+  const here = locate({})
+  store.remember(here, { text: "kept memory" })
+  const known = new Session(store, { id: "known", location: here })
+  known.start()
+  assert.equal(known.resume(), undefined)
+  const unknown = new Session(store, { id: "never-seen", location: here })
+  assert.match(unknown.resume()!, /kept memory/)
+  assert.equal(unknown.resume(), undefined)
+})

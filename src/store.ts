@@ -232,6 +232,11 @@ export class Store {
 
   // ---- updates ---------------------------------------------------------------------------------
 
+  /** Whether the session is on record: it has been started or given a memory, and not pruned since. */
+  knows(session: string): boolean {
+    return this.sql("SELECT 1 FROM sessions WHERE id = ?").get(session) !== undefined
+  }
+
   /**
    * What ended, since the session last looked, among the memories it has seen and did not end itself.
    * `undefined` when nothing did; then nothing is written either.
