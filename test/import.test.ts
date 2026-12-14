@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 
 import { findClaude, findCodex, importFound, restoreDir } from "../src/import.ts"
+import { safeName } from "../src/location.ts"
 import { Store } from "../src/store.ts"
 import { scratch } from "./helpers.ts"
 
@@ -82,7 +83,7 @@ test("a Claude project with no session log left is placed by finding its directo
       "default/my-app.v2_final",
       "default/my-app.v2_final",
       // Nothing on disk any more: the name as Claude Code wrote it.
-      `default/${coded(dir).toLowerCase()}-gone-since`,
+      `default/${safeName(`${coded(dir)}-gone-since`)}`,
     ].sort(),
   )
   assert.equal(restoreDir("not-a-path"), undefined)
