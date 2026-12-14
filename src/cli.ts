@@ -86,7 +86,7 @@ else
     case "show":
       withStore((store) => {
         const location = locate({ space, persona, cwd: process.cwd() })
-        console.log(renderContext(location, store.visible(location)))
+        console.log(renderContext(location, store.visible(location), undefined, store.elsewhere(location)))
       })
       break
     case "hook":
@@ -151,7 +151,8 @@ async function hook() {
     const location = locate({ space, persona, cwd: input.cwd ?? process.cwd() })
     if (input.session === undefined) {
       // Run by hand: nobody to keep track of, so the same as `mmem show`.
-      if (!flags.turn) out = renderContext(location, store.visible(location))
+      if (!flags.turn)
+        out = renderContext(location, store.visible(location), undefined, store.elsewhere(location))
     } else {
       const session = new Session(store, { id: input.session, location })
       // A resumed session still holds what it was shown: tell it only what changed, keeping history

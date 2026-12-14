@@ -144,12 +144,22 @@ export class Store {
   }
 
   /** Searches what `location` sees, or lists all of it without a query; recorded for the session. */
-  recall(location: Location, input: { query?: string; ended?: boolean; session?: string } = {}): Memory[] {
+  /**
+   * What a session asks for: where it is, by default, or `path` (a path in its space and what is below it,
+   * `*` for the whole space; relative paths are taken from the space).
+   */
+  recall(
+    location: Location,
+    input: { query?: string; ended?: boolean; path?: string; session?: string } = {},
+  ): Memory[] {
     const query = input.query?.trim() || undefined
+    const below = input.path === undefined ? undefined : this.within(location, input.path)
     const memories =
-      query === undefined
-        ? this.visible(location)
-        : this.list({ paths: visiblePaths(location), query, ended: input.ended, limit: 20 })
+      below === undefined
+        ? query === undefined
+          ? this.visible(location)
+          : this.list({ paths: visiblePaths(location), query, ended: input.ended, limit: 20 })
+        : this.list({ below, query, ended: input.ended, limit: query === undefined ? undefined : 20 })
     if (input.session !== undefined)
       this.record(input.session, memories, query === undefined ? "shown" : "recalled")
     return memories
@@ -340,6 +350,25 @@ export class Store {
   }
 
   /** Every path holding memories, with how many are live and ended. */
+  /** Paths in the location's space it does not see, with how many live memories each holds. */
+  elsewhere(location: Location): { path: string; live: number }[] {
+    const seen = new Set(visiblePaths(location))
+    return this.tree()
+      .filter((row) => row.live > 0 && !seen.has(row.path))
+      .filter((row) => row.path.startsWith(`${location.space}/`))
+      .map(({ path, live }) => ({ path, live }))
+  }
+
+  /** A recall path resolved inside the location's space; a session never reads another space. */
+  private within(location: Location, path: string): string {
+    if (path.trim() === "*") return location.space
+    const trimmed = normalizePath(path)
+    if (trimmed === "") return location.space
+    return trimmed === location.space || trimmed.startsWith(`${location.space}/`)
+      ? trimmed
+      : `${location.space}/${trimmed}`
+  }
+
   tree(): { path: string; live: number; ended: number }[] {
     return this.sql(
       "SELECT path, total(ended_at IS NULL) AS live, total(ended_at IS NOT NULL) AS ended FROM memories GROUP BY path ORDER BY path",

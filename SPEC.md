@@ -49,14 +49,16 @@ replaced by `-`.
 - Below it, the host may add a **persona** segment, then a **workspace** segment: the directory name of the
   main worktree of the git repository containing the working directory (linked worktrees share it;
   submodules are their own), or the working directory's name outside git.
-- A session sees the live memories at its path and at every ancestor up to the space, never siblings.
+- A session is given the live memories at its path and at every ancestor up to the space, and the names
+  of the other paths of its space with their counts. `recall` with `path` reads any of them; nothing reads
+  another space.
 - `remember` writes at the session's path, or at the space root with `global`.
 
 ## Tools
 
 | Tool | Arguments | Effect |
 |---|---|---|
-| `recall` | `query?`, `ended?` | Search visible memories (FTS bm25 for words of 3+ characters, substring otherwise); without a query, list all. Read-only. |
+| `recall` | `query?`, `ended?`, `path?` | Search visible memories, or those at `path` and below in the same space (`*` for all of it; a path without the space is taken from it). FTS bm25 for words of 3+ characters, substring otherwise; without a query, list all. Read-only. |
 | `remember` | `text`, `global?`, `replaces?` | Insert a memory; with `replaces`, end that visible live memory in the same transaction. Same text live at the same path returns the existing one. Returns up to 3 similar visible memories. |
 | `forget` | `id` | End a visible live memory. |
 

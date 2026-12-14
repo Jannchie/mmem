@@ -15,7 +15,8 @@ Requires Node 22.16 or later.
 ## What the model gets
 
 - At session start, every memory for where it is: the space root, then its project (or persona).
-- Three tools: `recall` (search), `remember` (with `replaces` to supersede), `forget`.
+- Three tools: `recall` (search here, or with `path` anywhere in the space), `remember` (with `replaces` to
+  supersede), `forget`. `@jannchie/mmem/tools` exports their descriptions alone, safe in a browser.
 - Later, only if a memory it has seen was replaced or forgotten, a short `<mmem-update>` notice appended
   before its next turn. Nothing already in its context is rewritten, so the prompt cache holds.
 

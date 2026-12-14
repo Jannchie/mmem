@@ -107,7 +107,7 @@ function api(
       return store.history(q.get("id") ?? "")
     case "GET /api/preview": {
       const location = locationAt(q.get("path") ?? "")
-      return { text: renderContext(location, store.visible(location)) }
+      return { text: renderContext(location, store.visible(location), undefined, store.elsewhere(location)) }
     }
     case "GET /api/sessions":
       return store.sessions()

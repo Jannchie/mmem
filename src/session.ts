@@ -3,59 +3,7 @@ import { type Location } from "./location.ts"
 import { renderChanges, renderContext, renderGrouped, renderMemory } from "./render.ts"
 import { MemoryError, type Store } from "./store.ts"
 
-/** The tools a model is given, described the way MCP describes tools. `Session.call` runs them. */
-export const TOOLS = [
-  {
-    name: "recall",
-    title: "Recall",
-    description:
-      "Search long-term memory for where you are. Without a query, list every memory you can see. Pass ended: true to include memories that were replaced or forgotten.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: "Words to look for. Leave out to list everything." },
-        ended: { type: "boolean", description: "Include ended memories, to see how something used to be." },
-      },
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  },
-  {
-    name: "remember",
-    title: "Remember",
-    description:
-      "Save a memory for later sessions and other agents. Set replaces to the id of a memory this one makes outdated.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        text: { type: "string", description: "One point, written so it makes sense on its own later." },
-        global: {
-          type: "boolean",
-          description:
-            "True when it holds everywhere in this space, not only in the current project or persona.",
-        },
-        replaces: { type: "string", description: "Id of the memory this one supersedes." },
-      },
-      required: ["text"],
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  },
-  {
-    name: "forget",
-    title: "Forget",
-    description: "End a memory that is wrong or that the user asked you to forget.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "string", description: "Id of the memory, as shown in brackets." },
-      },
-      required: ["id"],
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-  },
-]
+export { TOOLS } from "./tools.ts"
 
 /**
  * One conversation's memory, and all a host needs once the database is open: text to put in front of the
@@ -81,7 +29,8 @@ export class Session {
    * again whenever the context was lost: after a clear or a compaction.
    */
   start(note?: string): string {
-    return renderContext(this.location, this.store.startSession(this.id, this.location), note)
+    const memories = this.store.startSession(this.id, this.location)
+    return renderContext(this.location, memories, note, this.store.elsewhere(this.location))
   }
 
   /**
@@ -142,6 +91,7 @@ export class Session {
       const memories = store.recall(location, {
         query: text(args.query),
         ended: args.ended === true,
+        path: text(args.path),
         session,
       })
       return memories.length === 0 ? "No memories found." : renderGrouped(memories)
