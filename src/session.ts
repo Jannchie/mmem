@@ -93,12 +93,17 @@ export class Session {
     return changes === undefined ? undefined : renderChanges(changes)
   }
 
+  /** Whether mmem has a record of this conversation: it was started or given a memory, and not pruned. */
+  get known(): boolean {
+    return this.store.knows(this.id)
+  }
+
   /**
    * For a resumed conversation: only what changed, as it still holds what it was shown. A conversation
    * mmem has no record of (pruned, or older than mmem) gets everything, as if it were starting.
    */
   resume(note?: string): string | undefined {
-    return this.store.knows(this.id) ? this.update() : this.start(note)
+    return this.known ? this.update() : this.start(note)
   }
 
   /**

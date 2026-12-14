@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { existsSync, mkdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { DatabaseSync, type StatementSync } from "node:sqlite"
+import type { DatabaseSync, StatementSync } from "node:sqlite"
 
 import { type Location, normalizePath, visiblePaths } from "./location.ts"
 
@@ -84,9 +84,17 @@ export class Store {
 
   private constructor(file: string) {
     this.file = file
+    // Loaded here rather than imported, so importing mmem asks nothing of a runtime without SQLite.
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
     this.db = new DatabaseSync(file, { timeout: 5000 })
-    this.db.exec("PRAGMA synchronous = NORMAL")
-    this.migrate()
+    try {
+      this.db.exec("PRAGMA synchronous = NORMAL")
+      this.migrate()
+    } catch (error) {
+      // A database that cannot be used must not stay open: on Windows the handle keeps the file locked.
+      this.db.close()
+      throw error
+    }
   }
 
   close() {

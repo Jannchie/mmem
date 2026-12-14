@@ -21,9 +21,11 @@ export type Where = {
 }
 
 export function locate(where: Where = {}): Location {
-  const space = normalizePath(where.space ?? "") || DEFAULT_SPACE
+  // Like MMEM_DB, the environment chooses for every host alike; what the caller passes wins.
+  const space = normalizePath(where.space ?? process.env.MMEM_SPACE ?? "") || DEFAULT_SPACE
+  const persona = where.persona ?? process.env.MMEM_PERSONA
   const segments = [space]
-  if (where.persona?.trim()) segments.push(safeName(where.persona))
+  if (persona?.trim()) segments.push(safeName(persona))
   if (where.cwd?.trim()) segments.push(workspaceKey(where.cwd))
   return { space, path: segments.join("/") }
 }

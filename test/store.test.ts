@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, test } from "node:test"
@@ -279,4 +279,23 @@ test("resuming a known session gives only what changed; an unknown one gets ever
   const unknown = new Session(store, { id: "never-seen", location: here })
   assert.match(unknown.resume()!, /kept memory/)
   assert.equal(unknown.resume(), undefined)
+})
+
+test("locate takes the space and persona from the environment unless given", () => {
+  process.env.MMEM_SPACE = "work"
+  process.env.MMEM_PERSONA = "Kiri"
+  try {
+    assert.equal(locate({}).path, "work/kiri")
+    assert.equal(locate({ space: "home", persona: "" }).path, "home")
+  } finally {
+    delete process.env.MMEM_SPACE
+    delete process.env.MMEM_PERSONA
+  }
+})
+
+test("a database that cannot be opened is not left locked", () => {
+  const file = join(dir, "broken.db")
+  writeFileSync(file, "not a database")
+  assert.throws(() => Store.open({ db: file }))
+  rmSync(file) // fails on Windows while a handle stays open
 })
