@@ -1,28 +1,19 @@
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
-import { afterEach, beforeEach, test } from "node:test"
+import { test } from "node:test"
 
 import { locate } from "../src/location.ts"
 import { renderContext } from "../src/render.ts"
 import { Session } from "../src/session.ts"
 import { Store } from "../src/store.ts"
-import { scratch } from "./helpers.ts"
+import { useStore } from "./helpers.ts"
 
-let db: string
-let repo: (name: string) => string
-let store: Store
-
-beforeEach(() => {
-  const s = scratch()
-  db = s.db
-  repo = s.repo
-  store = Store.open({ db })!
-})
-afterEach(() => store.close())
+const t = useStore()
+const { repo, session } = t
 
 /** Changes rows behind the store's back: what another process, or time, would have done. */
 function raw(sql: string, ...args: (string | number)[]) {
-  const database = new DatabaseSync(db)
+  const database = new DatabaseSync(t.db)
   database.prepare(sql).run(...args)
   database.close()
 }
@@ -35,15 +26,15 @@ function mapOf(text: string): string {
 
 test("a briefing lists every title of the session's own paths, and titles only", () => {
   const here = locate({ cwd: repo("app") })
-  const rule = store.add({ path: "default", text: "answer in Chinese", createdAt: "2026-01-02" }).memory
-  const long = store.add({
+  const rule = t.store.add({ path: "default", text: "answer in Chinese", createdAt: "2026-01-02" }).memory
+  const long = t.store.add({
     path: "default/app",
     text: `deploy with make deploy\n\nRun it from the repo root.\nIt needs AWS_PROFILE=prod.`,
     createdAt: "2026-03-04",
   }).memory
-  const wide = store.add({ path: "default/app", text: "x".repeat(260), createdAt: "2026-03-01" }).memory
+  const wide = t.store.add({ path: "default/app", text: "x".repeat(260), createdAt: "2026-03-01" }).memory
 
-  const text = new Session(store, { id: "s", location: here }).start()
+  const text = session("s", here).start()
   assert.match(text, new RegExp(`## default\n- \\[${rule.id}\\] 2026-01-02 answer in Chinese\n`))
   assert.match(text, new RegExp(`- \\[${long.id}\\] 2026-03-04 deploy with make deploy \\(\\+2 lines\\)\n`))
   assert.doesNotMatch(text, /AWS_PROFILE/)
@@ -56,12 +47,12 @@ test("a briefing lists every title of the session's own paths, and titles only",
 test("past its allowance, the session's own list keeps the most relevant and says how many are left out", () => {
   const here = locate({})
   for (let day = 1; day <= 20; day++)
-    store.add({ path: "default", text: `fact number ${day} of twenty`, createdAt: `2026-01-${pad(day)}` })
-  const all = store.briefing(here)
+    t.store.add({ path: "default", text: `fact number ${day} of twenty`, createdAt: `2026-01-${pad(day)}` })
+  const all = t.store.briefing(here)
   assert.equal(all.here[0]!.memories.length, 20)
   assert.equal(all.moreHere, 0)
 
-  const cut = store.briefing(here, { hereChars: 600 })
+  const cut = t.store.briefing(here, { hereChars: 600 })
   const kept = cut.here[0]!.memories
   assert.ok(kept.length > 0 && kept.length < 20)
   assert.equal(cut.moreHere, 20 - kept.length)
@@ -77,7 +68,7 @@ test("past its allowance, the session's own list keeps the most relevant and say
   // A memory recalled lately counts as recent, whenever it was written.
   const oldest = all.here[0]!.memories.at(-1)!
   raw("UPDATE memories SET last_recalled_at = '2026-02-01T00:00:00.000Z' WHERE id = ?", oldest.id)
-  assert.equal(store.briefing(here, { hereChars: 600 }).here[0]!.memories[0]!.id, oldest.id)
+  assert.equal(t.store.briefing(here, { hereChars: 600 }).here[0]!.memories[0]!.id, oldest.id)
 })
 
 test("the map shows each other path's three most recent and two most recalled, then how many more", () => {
@@ -85,7 +76,8 @@ test("the map shows each other path's three most recent and two most recalled, t
   const ids: string[] = []
   for (let day = 1; day <= 8; day++)
     ids.push(
-      store.add({ path: "default/lib", text: `lib note ${day}`, createdAt: `2026-05-${pad(day)}` }).memory.id,
+      t.store.add({ path: "default/lib", text: `lib note ${day}`, createdAt: `2026-05-${pad(day)}` }).memory
+        .id,
     )
   // Notes 1 and 2 were recalled often, long ago; note 3 once.
   raw(
@@ -100,9 +92,9 @@ test("the map shows each other path's three most recent and two most recalled, t
     "UPDATE memories SET recall_count = 1, last_recalled_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
     ids[2]!,
   )
-  store.add({ path: "default/solo", text: "the only note of solo", createdAt: "2026-04-01" })
+  t.store.add({ path: "default/solo", text: "the only note of solo", createdAt: "2026-04-01" })
 
-  const briefing = store.briefing(here)
+  const briefing = t.store.briefing(here)
   const lib = briefing.elsewhere.find((entry) => entry.path === "default/lib")!
   assert.deepEqual(
     lib.memories.map((memory) => memory.text),
@@ -127,17 +119,17 @@ test("the map shows each other path's three most recent and two most recalled, t
 
 test("paths are ordered by their latest activity, then by name; a session's own paths are not in the map", () => {
   const here = locate({ cwd: repo("app") })
-  store.add({ path: "default", text: "root note", createdAt: "2026-06-01" })
-  store.add({ path: "default/app", text: "app note", createdAt: "2026-06-01" })
-  store.add({ path: "default/b", text: "b note", createdAt: "2026-02-01" })
-  store.add({ path: "default/a", text: "a note", createdAt: "2026-02-01" })
-  store.add({ path: "default/c", text: "c note", createdAt: "2026-03-01" })
-  const old = store.add({ path: "default/z", text: "z note", createdAt: "2026-01-01" }).memory
-  store.add({ path: "tavern/kiri", text: "another space", createdAt: "2026-06-01" })
-  const paths = () => store.briefing(here).elsewhere.map((entry) => entry.path)
+  t.store.add({ path: "default", text: "root note", createdAt: "2026-06-01" })
+  t.store.add({ path: "default/app", text: "app note", createdAt: "2026-06-01" })
+  t.store.add({ path: "default/b", text: "b note", createdAt: "2026-02-01" })
+  t.store.add({ path: "default/a", text: "a note", createdAt: "2026-02-01" })
+  t.store.add({ path: "default/c", text: "c note", createdAt: "2026-03-01" })
+  const old = t.store.add({ path: "default/z", text: "z note", createdAt: "2026-01-01" }).memory
+  t.store.add({ path: "tavern/kiri", text: "another space", createdAt: "2026-06-01" })
+  const paths = () => t.store.briefing(here).elsewhere.map((entry) => entry.path)
   assert.deepEqual(paths(), ["default/c", "default/a", "default/b", "default/z"])
 
-  new Session(store, { id: "reader", location: here }).call("recall", { id: old.id })
+  session("reader", here).call("recall", { id: old.id })
   assert.deepEqual(paths(), ["default/z", "default/c", "default/a", "default/b"])
 })
 
@@ -145,13 +137,13 @@ test("the map keeps to its allowance: names for a quarter of it, a title for eve
   const here = locate({})
   for (let n = 1; n <= 30; n++)
     for (let k = 1; k <= 4; k++)
-      store.add({
+      t.store.add({
         path: `default/project-${pad(n)}`,
         text: `note ${k} of project ${n}, long enough to take some room in a list of titles`,
         createdAt: `2026-03-${pad(n)}`,
       })
 
-  const briefing = store.briefing(here, { mapChars: 2000 })
+  const briefing = t.store.briefing(here, { mapChars: 2000 })
   const map = mapOf(renderContext(here, briefing))
   const body = map.slice(map.indexOf("\n") + 1)
   assert.ok(body.length <= 2000, `${body.length} characters`)
@@ -167,12 +159,12 @@ test("the map keeps to its allowance: names for a quarter of it, a title for eve
   assert.ok(Math.max(...shown) >= 1)
 
   // With room for everything offered, nothing is left out.
-  const roomy = store.briefing(here, { mapChars: 100_000 })
+  const roomy = t.store.briefing(here, { mapChars: 100_000 })
   assert.equal(roomy.morePaths, 0)
   assert.ok(roomy.elsewhere.every((entry) => entry.memories.length === 3 && entry.more === 1))
   // And with none, there is no map.
   assert.equal(
-    mapOf(renderContext(here, store.briefing(here, { mapChars: 0 }))).includes("project-30"),
+    mapOf(renderContext(here, t.store.briefing(here, { mapChars: 0 }))).includes("project-30"),
     false,
   )
 })
@@ -181,46 +173,46 @@ test("the same database gives the same briefing, whoever opens it", () => {
   const here = locate({ cwd: repo("app") })
   for (let n = 1; n <= 12; n++)
     for (let k = 1; k <= 3; k++)
-      store.add({ path: `default/p${n % 5}`, text: `note ${n}-${k}`, createdAt: "2026-03-03" })
-  const first = renderContext(here, store.briefing(here))
-  const other = Store.open({ db })!
+      t.store.add({ path: `default/p${n % 5}`, text: `note ${n}-${k}`, createdAt: "2026-03-03" })
+  const first = renderContext(here, t.store.briefing(here))
+  const other = Store.open({ db: t.db })!
   assert.equal(renderContext(here, other.briefing(here)), first)
   other.close()
   // Being briefed is no use of a memory: what a second session gets is what the first got.
-  assert.equal(new Session(store, { id: "a", location: here }).start(), first)
-  assert.equal(new Session(store, { id: "b", location: here }).start(), first)
+  assert.equal(session("a", here).start(), first)
+  assert.equal(session("b", here).start(), first)
 })
 
 test("every memory in a briefing is recorded as shown, so its end is told", () => {
   const here = locate({ cwd: repo("app") })
-  store.add({ path: "default", text: "root note" })
-  const mapped = store.add({ path: "default/lib", text: "lib builds with tsup" }).memory
-  const session = new Session(store, { id: "s", location: here })
-  assert.match(session.start(), new RegExp(`\\[${mapped.id}\\] lib builds with tsup`))
+  t.store.add({ path: "default", text: "root note" })
+  const mapped = t.store.add({ path: "default/lib", text: "lib builds with tsup" }).memory
+  const s = session("s", here)
+  assert.match(s.start(), new RegExp(`\\[${mapped.id}\\] lib builds with tsup`))
   assert.deepEqual(
-    store.sessionEvents("s").map((event) => event.kind),
+    t.store.sessionEvents("s").map((event) => event.kind),
     ["shown", "shown"],
   )
-  store.supersede([mapped.id], { path: "default/lib", text: "lib builds with tsdown" })
+  t.store.supersede([mapped.id], { path: "default/lib", text: "lib builds with tsdown" })
   assert.match(
-    session.update()!,
+    s.update()!,
     /lib builds with tsup: replaced by\n {2}\[\w{6}\] \d{4}-\d\d-\d\d lib builds with tsdown/,
   )
 })
 
 test("the map's allowance comes from the session, the store, or MMEM_MAP_CHARS", () => {
   const here = locate({})
-  store.add({ path: "default/lib", text: "lib builds with tsup" })
-  assert.equal(store.briefing(here).elsewhere.length, 1)
-  assert.doesNotMatch(new Session(store, { id: "s", location: here, mapChars: 0 }).start(), /tsup/)
+  t.store.add({ path: "default/lib", text: "lib builds with tsup" })
+  assert.equal(t.store.briefing(here).elsewhere.length, 1)
+  assert.doesNotMatch(new Session(t.store, { id: "s", location: here, mapChars: 0 }).start(), /tsup/)
 
-  const none = Store.open({ db, mapChars: 0 })!
+  const none = Store.open({ db: t.db, mapChars: 0 })!
   assert.equal(none.briefing(here).elsewhere.length, 0)
   none.close()
 
   process.env.MMEM_MAP_CHARS = "0"
   try {
-    const fromEnv = Store.open({ db })!
+    const fromEnv = Store.open({ db: t.db })!
     assert.equal(fromEnv.briefing(here).elsewhere.length, 0)
     assert.equal(fromEnv.briefing(here, { mapChars: 500 }).elsewhere.length, 1)
     fromEnv.close()

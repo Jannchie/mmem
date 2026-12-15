@@ -2,30 +2,16 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
-import { afterEach, beforeEach, test } from "node:test"
+import { test } from "node:test"
 
 import { locate } from "../src/location.ts"
-import { Session } from "../src/session.ts"
 import { Store } from "../src/store.ts"
 import { searchTerms } from "../src/title.ts"
-import { scratch } from "./helpers.ts"
+import { useStore } from "./helpers.ts"
 
-let dir: string
-let db: string
-let repo: (name: string) => string
-let store: Store
-
-beforeEach(() => {
-  const s = scratch()
-  dir = s.dir
-  db = s.db
-  repo = s.repo
-  store = Store.open({ db })!
-})
-afterEach(() => store.close())
-
-const session = (id: string, location = locate({})) => new Session(store, { id, location })
-const kinds = (id: string) => store.sessionEvents(id).map((event) => event.kind)
+const t = useStore()
+const { repo, session } = t
+const kinds = (id: string) => t.store.sessionEvents(id).map((event) => event.kind)
 
 test("a search looks for words as written and for pairs of Chinese, Japanese or Korean characters", () => {
   assert.deepEqual(searchTerms("Deploy  UTF-8, node:test"), ["deploy", "utf-8", "node", "test"])
@@ -36,13 +22,13 @@ test("a search looks for words as written and for pairs of Chinese, Japanese or 
 
 test("recall with a query searches the whole space, the best match first; path narrows it", () => {
   const here = locate({ cwd: repo("app") })
-  const icons = store.add({
+  const icons = t.store.add({
     path: "default/taoda",
     text: "图标一律用 jannchie-icons，不要换别的图标库",
   }).memory
-  store.add({ path: "default/code", text: "界面图标最小 20px" })
-  store.add({ path: "default/app", text: "tests run with vitest" })
-  store.add({ path: "tavern/kiri", text: "图标库 of another space" })
+  t.store.add({ path: "default/code", text: "界面图标最小 20px" })
+  t.store.add({ path: "default/app", text: "tests run with vitest" })
+  t.store.add({ path: "tavern/kiri", text: "图标库 of another space" })
   const s = session("s", here)
 
   // A phrase with no spaces in it still finds what shares its words, and ranks what shares more higher.
@@ -57,7 +43,7 @@ test("recall with a query searches the whole space, the best match first; path n
 
 test("a search reads the detail too, and shows titles", () => {
   const here = locate({})
-  const memory = store.add({
+  const memory = t.store.add({
     path: "default/hatago",
     text: "Vue 模板里不要写多语句内联事件处理\n\noxfmt 会去掉分号，模板编译失败。\n改成方法。",
   }).memory
@@ -70,21 +56,25 @@ test("a search reads the detail too, and shows titles", () => {
 
 test("a word in the title counts for more than the same word in the detail", () => {
   const here = locate({})
-  const mention = store.add({
+  const mention = t.store.add({
     path: "default",
     text: "pictoria imports from danbooru\n\nUnrelated: vitest is used here too.",
     createdAt: "2026-05-05",
   }).memory
-  const about = store.add({ path: "default", text: "tests run with vitest", createdAt: "2026-01-01" }).memory
+  const about = t.store.add({
+    path: "default",
+    text: "tests run with vitest",
+    createdAt: "2026-01-01",
+  }).memory
   assert.deepEqual(
-    store.search(here, { query: "vitest" }).memories.map((memory) => memory.id),
+    t.store.search(here, { query: "vitest" }).memories.map((memory) => memory.id),
     [about.id, mention.id],
   )
 })
 
 test("a search that finds nothing says what it looked for and where", () => {
   const here = locate({ cwd: repo("app") })
-  store.add({ path: "default/app", text: "tests run with vitest" })
+  t.store.add({ path: "default/app", text: "tests run with vitest" })
   const s = session("s", here)
   assert.equal(
     s.call("recall", { query: "格式化 formatter" }).text,
@@ -99,25 +89,25 @@ test("a search that finds nothing says what it looked for and where", () => {
 test("only the five best matches of a search count as recalled; the rest are shown", () => {
   const here = locate({})
   for (let n = 1; n <= 7; n++)
-    store.add({ path: "default", text: `kubernetes note ${n}${n <= 2 ? " about ingress" : ""}` })
+    t.store.add({ path: "default", text: `kubernetes note ${n}${n <= 2 ? " about ingress" : ""}` })
   const s = session("s", here)
   const found = s.call("recall", { query: "kubernetes ingress" }).text
   assert.equal(found.split("\n").filter((line) => line.startsWith("- [")).length, 7)
   assert.deepEqual(kinds("s"), [...Array(5).fill("recalled"), "shown", "shown"])
-  const counted = store.list({ below: "default" }).filter((memory) => memory.recallCount === 1)
+  const counted = t.store.list({ below: "default" }).filter((memory) => memory.recallCount === 1)
   assert.equal(counted.length, 5)
   assert.equal(counted.filter((memory) => memory.text.includes("ingress")).length, 2)
 })
 
 test("recall with an id opens one memory whole, wherever it is in the space, and counts as a use", () => {
   const here = locate({ cwd: repo("app") })
-  const memory = store.add({
+  const memory = t.store.add({
     path: "default/lib",
     text: "lib builds with tsup\n\nRun pnpm build.\nThe output goes to dist.",
     source: "codex",
     createdAt: "2026-04-05",
   }).memory
-  const other = store.add({ path: "tavern/kiri", text: "of another space" }).memory
+  const other = t.store.add({ path: "tavern/kiri", text: "of another space" }).memory
   const s = session("s", here)
 
   assert.equal(
@@ -125,10 +115,10 @@ test("recall with an id opens one memory whole, wherever it is in the space, and
     `## default/lib\n[${memory.id}] 2026-04-05 (codex)\nlib builds with tsup\n\nRun pnpm build.\nThe output goes to dist.`,
   )
   assert.deepEqual(kinds("s"), ["opened"])
-  const after = store.get(memory.id)!
+  const after = t.store.get(memory.id)!
   assert.equal(after.recallCount, 1)
   assert.ok(after.lastRecalledAt)
-  assert.equal(store.sessions()[0]!.recalled, 1)
+  assert.equal(t.store.sessions()[0]!.recalled, 1)
 
   const refused = s.call("recall", { id: other.id })
   assert.equal(refused.isError, true)
@@ -139,8 +129,8 @@ test("recall with an id opens one memory whole, wherever it is in the space, and
 test("recall with nothing lists the titles of the session's own paths, 50 a page", () => {
   const here = locate({ cwd: repo("app") })
   for (let n = 1; n <= 60; n++)
-    store.add({ path: n % 2 ? "default/app" : "default", text: `note ${n}`, createdAt: day(n) })
-  store.add({ path: "default/lib", text: "not seen from app" })
+    t.store.add({ path: n % 2 ? "default/app" : "default", text: `note ${n}`, createdAt: day(n) })
+  t.store.add({ path: "default/lib", text: "not seen from app" })
   const s = session("s", here)
 
   const first = s.call("recall").text
@@ -154,22 +144,22 @@ test("recall with nothing lists the titles of the session's own paths, 50 a page
   const cursor = /\n\nnext: (\S+)$/.exec(first)![1]!
 
   // Written between the two pages: newer than everything, so it is on neither.
-  store.add({ path: "default/app", text: "written in between" })
+  t.store.add({ path: "default/app", text: "written in between" })
   const second = s.call("recall", { cursor }).text
   assert.deepEqual(notes(second), numbers(10, 1))
   assert.doesNotMatch(second, /next:/)
 
   // Listing is being shown, not a use.
   assert.deepEqual(new Set(kinds("s")), new Set(["shown"]))
-  assert.equal(store.list({ below: "default" }).filter((memory) => memory.recallCount > 0).length, 0)
+  assert.equal(t.store.list({ below: "default" }).filter((memory) => memory.recallCount > 0).length, 0)
   assert.equal(s.call("recall", { cursor: "not-a-cursor" }).isError, true)
 })
 
 test("a list takes a path, and ended memories when asked", () => {
   const here = locate({ cwd: repo("app") })
-  const gone = store.add({ path: "default/lib", text: "lib used rollup" }).memory
-  store.supersede([gone.id], { path: "default/lib", text: "lib builds with tsup" })
-  store.add({ path: "default/lib/docs", text: "docs are built with vitepress" })
+  const gone = t.store.add({ path: "default/lib", text: "lib used rollup" }).memory
+  t.store.supersede([gone.id], { path: "default/lib", text: "lib builds with tsup" })
+  t.store.add({ path: "default/lib/docs", text: "docs are built with vitepress" })
   const s = session("s", here)
   assert.equal(s.call("recall").text, "No memories found.")
   const listed = s.call("recall", { path: "lib" }).text
@@ -186,12 +176,12 @@ test("a list takes a path, and ended memories when asked", () => {
 
 test("remembering shows similar memories from anywhere in the space, each with its path", () => {
   const here = locate({ cwd: repo("app") })
-  const elsewhere = store.add({
+  const elsewhere = t.store.add({
     path: "default/pfin",
     text: "PowerShell 5.1 的 Get-Content 会把 UTF-8 非 ASCII 字符写坏成乱码",
   }).memory
-  store.add({ path: "default/lib", text: "lib builds with tsup" })
-  store.add({ path: "tavern/kiri", text: "PowerShell 5.1 写坏 UTF-8 的另一个空间" })
+  t.store.add({ path: "default/lib", text: "lib builds with tsup" })
+  t.store.add({ path: "tavern/kiri", text: "PowerShell 5.1 写坏 UTF-8 的另一个空间" })
   const saved = session("s", here).call("remember", {
     text: "本机 PowerShell 5.1 处理含中文的 UTF-8 源码会损坏编码",
   }).text
@@ -205,8 +195,8 @@ test("remembering shows similar memories from anywhere in the space, each with i
 
 test("a notice gives titles only, and none for a change under the same title that the session never opened", () => {
   const here = locate({})
-  const a = store.add({ path: "default", text: "deploy with make deploy\n\nFrom the repo root." }).memory
-  const b = store.add({ path: "default", text: "staging is on port 8080\n\nBehind the VPN." }).memory
+  const a = t.store.add({ path: "default", text: "deploy with make deploy\n\nFrom the repo root." }).memory
+  const b = t.store.add({ path: "default", text: "staging is on port 8080\n\nBehind the VPN." }).memory
   const reader = session("reader", here)
   const skimmer = session("skimmer", here)
   reader.start()
@@ -214,7 +204,7 @@ test("a notice gives titles only, and none for a change under the same title tha
   reader.call("recall", { id: a.id })
 
   // The detail changes, the title does not.
-  const a2 = store.supersede([a.id], {
+  const a2 = t.store.supersede([a.id], {
     path: "default",
     text: "deploy with make deploy\n\nFrom the repo root, with AWS_PROFILE=prod.",
   })
@@ -231,14 +221,14 @@ test("a notice gives titles only, and none for a change under the same title tha
   assert.equal(skimmer.update(), undefined)
 
   // The title changes: news for whoever saw the old one, also under its new id.
-  const a3 = store.supersede([a2.id], { path: "default", text: "deploy with just deploy" })
+  const a3 = t.store.supersede([a2.id], { path: "default", text: "deploy with just deploy" })
   assert.match(
     skimmer.update()!,
     new RegExp(`- \\[${a2.id}\\] deploy with make deploy \\(\\+1 line\\): replaced by\n  \\[${a3.id}\\]`),
   )
   assert.match(reader.update()!, /deploy with just deploy/)
 
-  store.forget([b.id])
+  t.store.forget([b.id])
   assert.match(
     skimmer.update()!,
     new RegExp(`- \\[${b.id}\\] staging is on port 8080 \\(\\+1 line\\): forgotten\\.`),
@@ -246,7 +236,7 @@ test("a notice gives titles only, and none for a change under the same title tha
 })
 
 test("a database of schema 1 is brought up: the full-text index goes, the memories stay", () => {
-  const file = `${dir}/old.db`
+  const file = `${t.dir}/old.db`
   const old = new DatabaseSync(file)
   old.exec(`
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -285,13 +275,13 @@ test("a database of schema 1 is brought up: the full-text index goes, the memori
 })
 
 test("mmem search prints what recall would find", () => {
-  store.add({ path: "default/app", text: "tests run with vitest\n\nNot jest.", createdAt: "2026-02-03" })
+  t.store.add({ path: "default/app", text: "tests run with vitest\n\nNot jest.", createdAt: "2026-02-03" })
   const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
   const run = (...args: string[]) =>
     execFileSync(process.execPath, [cli, "search", ...args], {
       encoding: "utf8",
-      cwd: dir,
-      env: { ...process.env, MMEM_DB: db, NODE_NO_WARNINGS: "1" },
+      cwd: t.dir,
+      env: { ...process.env, MMEM_DB: t.db, NODE_NO_WARNINGS: "1" },
     })
   assert.match(
     run("vitest", "jest"),
