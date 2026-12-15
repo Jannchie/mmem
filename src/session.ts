@@ -1,7 +1,7 @@
 import { text } from "./host.ts"
 import { type Location } from "./location.ts"
 import { renderChanges, renderContext, renderGrouped, renderMemory, renderWhole } from "./render.ts"
-import { type Limits, MemoryError, type Store } from "./store.ts"
+import { MemoryError, type Store } from "./store.ts"
 import { listed } from "./title.ts"
 
 export { TOOLS } from "./tools.ts"
@@ -17,14 +17,23 @@ export class Session {
   readonly location: Location
   private readonly store: Store
   private readonly source: string | undefined
-  private readonly limits: Limits
+  private readonly mapChars: number | undefined
 
-  constructor(store: Store, options: { id: string; location: Location; source?: string } & Limits) {
+  constructor(
+    store: Store,
+    options: {
+      id: string
+      location: Location
+      source?: string
+      /** Characters the map of other paths may take in this session's briefings. Default: the store's. */
+      mapChars?: number
+    },
+  ) {
     this.store = store
     this.id = options.id
     this.location = options.location
     this.source = options.source
-    this.limits = { mapChars: options.mapChars, hereChars: options.hereChars }
+    this.mapChars = options.mapChars
   }
 
   /**
@@ -33,7 +42,8 @@ export class Session {
    * compaction.
    */
   start(note?: string): string {
-    return renderContext(this.location, this.store.startSession(this.id, this.location, this.limits), note)
+    const briefing = this.store.startSession(this.id, this.location, { mapChars: this.mapChars })
+    return renderContext(this.location, briefing, note)
   }
 
   /**

@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path"
 import type { DatabaseSync, StatementSync } from "node:sqlite"
 
 import { type Location, normalizePath, visiblePaths } from "./location.ts"
-import { hereLine, hereMore, mapHeader, mapLine, mapMore, mapMorePaths } from "./render.ts"
+import { hereLine, hereMore, type MapOffer, renderMap } from "./render.ts"
 import { firstLine, searchTerms } from "./title.ts"
 
 export type Memory = {
@@ -56,17 +56,10 @@ export type Briefing = {
   here: { path: string; memories: Memory[] }[]
   /** How many memories of `here` were left out for room. */
   moreHere: number
-  /** The other paths of the space, most recently active first, with a few memories each. */
-  elsewhere: { path: string; live: number; memories: Memory[]; more: number }[]
-  /** How many paths were left out of `elsewhere` for room. */
-  morePaths: number
-}
-
-export type Limits = {
-  /** Characters the map of other paths may take. Default `MMEM_MAP_CHARS`, then 12,000; 0 for no map. */
-  mapChars?: number
-  /** Characters the titles of the session's own paths may take. Default 40,000. */
-  hereChars?: number
+  /** The map of the other paths of the space, most recently active first, as the lines it is printed in. */
+  map: string[]
+  /** The memories whose titles the map shows. */
+  mapped: Memory[]
 }
 
 export type Filter = {
@@ -83,11 +76,15 @@ export type Filter = {
   limit?: number
 }
 
-export type StoreOptions = Limits & {
+export type StoreOptions = {
   /** The database file. Defaults to `MMEM_DB`, then `~/.mmem/memory.db`. */
   db?: string
   /** Home directory for the default location. */
   home?: string
+  /** Characters the map of other paths may take. Default `MMEM_MAP_CHARS`, then 12,000; 0 for no map. */
+  mapChars?: number
+  /** Characters the titles of the session's own paths may take. Default 40,000. */
+  hereChars?: number
 }
 
 /** Which memories to read: a `Filter` without what orders and cuts them. */
@@ -141,7 +138,8 @@ export class Store {
   readonly file: string
   private readonly db: DatabaseSync
   private readonly statements = new Map<string, StatementSync>()
-  private readonly limits: Required<Limits>
+  private readonly mapChars: number
+  private readonly hereChars: number
 
   /** Opens the database, or returns `undefined` when memory is off (no file) and `create` is not set. */
   static open(options: StoreOptions & { create?: boolean } = {}): Store | undefined {
@@ -153,13 +151,11 @@ export class Store {
     return new Store(file, options)
   }
 
-  private constructor(file: string, options: Limits) {
+  private constructor(file: string, options: StoreOptions) {
     this.file = file
     // Like MMEM_DB, the environment chooses for every host alike; what the caller passes wins.
-    this.limits = {
-      mapChars: options.mapChars ?? size(process.env.MMEM_MAP_CHARS) ?? MAP_CHARS,
-      hereChars: options.hereChars ?? HERE_CHARS,
-    }
+    this.mapChars = options.mapChars ?? size(process.env.MMEM_MAP_CHARS) ?? MAP_CHARS
+    this.hereChars = options.hereChars ?? HERE_CHARS
     // Loaded here rather than imported, so importing mmem asks nothing of a runtime without SQLite.
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
     this.db = new DatabaseSync(file, { timeout: 5000 })
@@ -194,109 +190,71 @@ export class Store {
   /** The live memories a session at `location` sees, root path first, most relevant first within a path. */
   visible(location: Location): Memory[] {
     const paths = visiblePaths(location)
-    return this.all(
-      `SELECT m.* FROM memories m WHERE m.ended_at IS NULL AND m.path IN (${marks(paths)})
-       ORDER BY length(m.path), ${KEY} DESC, m.id`,
-      ...paths,
-    )
+    return byPath(paths, this.rows({ paths })).flatMap((group) => group.memories)
   }
 
   /**
    * What a session starting at `location` is given: every title of its own paths, and a map of the rest
-   * of its space, each within its allowance. The same database gives the same briefing.
+   * of its space, each within its allowance; `mapChars` is the map's for this once. The same database
+   * gives the same briefing.
    */
-  briefing(location: Location, limits: Limits = {}): Briefing {
-    const hereChars = limits.hereChars ?? this.limits.hereChars
-    const mapChars = limits.mapChars ?? this.limits.mapChars
+  briefing(location: Location, options: { mapChars?: number } = {}): Briefing {
     const paths = visiblePaths(location)
-
     // Its own paths: all of them, or the most relevant that fit, with room kept to say that some are left out.
-    const own = this.visible(location)
-    let kept = own
-    if (sum(own, (memory) => hereLine(memory).length + 1) > hereChars) {
-      let room = hereChars - hereMore(own.length).length - 1
-      const fits = new Set<string>()
-      for (const memory of [...own].sort(byRelevance)) {
-        const cost = hereLine(memory).length + 1
-        if (cost > room) break
-        room -= cost
-        fits.add(memory.id)
+    const own = this.rows({ paths })
+    let kept = own.length
+    if (sum(own, (memory) => hereLine(memory).length + 1) > this.hereChars) {
+      let room = this.hereChars - hereMore(own.length).length - 1
+      kept = 0
+      for (const memory of own) {
+        room -= hereLine(memory).length + 1
+        if (room < 0) break
+        kept++
       }
-      kept = own.filter((memory) => fits.has(memory.id))
     }
-    const here = paths.map((path) => ({ path, memories: kept.filter((memory) => memory.path === path) }))
-
-    return { here, moreHere: own.length - kept.length, ...this.map(location, mapChars) }
+    const map = this.map(location, options.mapChars ?? this.mapChars)
+    return {
+      here: byPath(paths, own.slice(0, kept)),
+      moreHere: own.length - kept,
+      map: map.lines,
+      mapped: map.shown,
+    }
   }
 
   /**
-   * The other paths of the space, most recently active first. Each offers its most recent memories and its
-   * most recalled; names come first, for at most a quarter of the room, and titles are then dealt out one
-   * to each path in turn, so that every path named shows something before any shows much.
+   * The map of the other paths of the space, most recently active first. Each offers its most recent
+   * memories, then its most recalled; `renderMap` takes what fits. Only the memories offered are read
+   * whole: the rest are counted.
    */
-  private map(location: Location, chars: number): Pick<Briefing, "elsewhere" | "morePaths"> {
+  private map(location: Location, chars: number): ReturnType<typeof renderMap> {
+    // Nothing fits in no room, so nothing is read for it.
+    if (chars <= 0) return { lines: [], shown: [] }
     const seen = new Set(visiblePaths(location))
-    const others = this.all(
-      "SELECT m.* FROM memories m WHERE m.ended_at IS NULL AND m.path LIKE ? ESCAPE '\\'",
-      `${escapeLike(location.space)}/%`,
-    ).filter((memory) => !seen.has(memory.path))
-    const groups = [...Map.groupBy(others, (memory) => memory.path)].map(([path, memories]) => {
-      const sorted = [...memories].sort(byRelevance)
-      const recent = sorted.slice(0, MAP_RECENT)
-      const recalled = sorted
-        .slice(MAP_RECENT)
-        .filter((memory) => memory.recallCount > 0)
-        .sort((a, b) => b.recallCount - a.recallCount || byRelevance(a, b))
-        .slice(0, MAP_RECALLED)
-      return { path, live: memories.length, active: relevance(sorted[0]!), offered: [...recent, ...recalled] }
-    })
-    groups.sort((a, b) => compare(b.active, a.active) || compare(a.path, b.path))
-    if (chars <= 0) return { elsewhere: [], morePaths: 0 }
-
-    let names = 0
-    let listed = 0
-    for (const group of groups) {
-      const cost = mapHeader(group.path, group.live).length + 1
-      if (names + cost > chars / 4) break
-      names += cost
-      listed++
-    }
-    const morePaths = groups.length - listed
-    let room = chars - names - (morePaths === 0 ? 0 : mapMorePaths(morePaths).length + 1)
-
-    const elsewhere = groups.slice(0, listed).map(({ path, live, offered }) => ({
+    const rows = this.sql(
+      `WITH live AS (
+         SELECT m.id, m.path, m.recall_count AS recalls, ${KEY} AS key,
+                count(*) OVER (PARTITION BY m.path) AS live,
+                row_number() OVER (PARTITION BY m.path ORDER BY ${KEY} DESC, m.id) AS recent
+         FROM memories m WHERE m.ended_at IS NULL AND m.path LIKE ? ESCAPE '\\'
+       ), offered AS (
+         SELECT id, live, recent AS turn FROM live WHERE recent <= ${MAP_RECENT}
+         UNION ALL
+         SELECT id, live, ${MAP_RECENT} + row_number() OVER (PARTITION BY path ORDER BY recalls DESC, key DESC, id)
+         FROM live WHERE recent > ${MAP_RECENT} AND recalls > 0
+       )
+       SELECT m.*, o.live FROM offered o JOIN memories m ON m.id = o.id
+       WHERE o.turn <= ${MAP_RECENT + MAP_RECALLED} ORDER BY o.turn`,
+    ).all(`${escapeLike(location.space)}/%`)
+    const others = rows.filter((row) => !seen.has(String(row.path)))
+    const offers = [...Map.groupBy(others, (row) => String(row.path))].map(([path, group]): MapOffer => ({
       path,
-      live,
-      offered,
-      memories: [] as Memory[],
-      // A path that shows some but not all of its memories also says how many more there are.
-      rest: live > 1 ? mapMore(path, live).length + 1 : 0,
-      full: false,
+      live: Number(group[0]!.live),
+      offered: group.map(toMemory),
     }))
-    for (let turn = 0; turn < MAP_RECENT + MAP_RECALLED; turn++) {
-      for (const entry of elsewhere) {
-        const memory = entry.offered[turn]
-        if (memory === undefined || entry.full) continue
-        let cost = mapLine(memory).length + 1
-        if (turn === 0) cost += entry.rest
-        if (turn + 1 === entry.live) cost -= entry.rest
-        if (cost > room) {
-          entry.full = true
-          continue
-        }
-        room -= cost
-        entry.memories.push(memory)
-      }
-    }
-    return {
-      elsewhere: elsewhere.map(({ path, live, memories }) => ({
-        path,
-        live,
-        memories,
-        more: live - memories.length,
-      })),
-      morePaths,
-    }
+    // A path is as recent as its most relevant memory, which is the first it offers.
+    const active = (offer: MapOffer) => relevance(offer.offered[0]!)
+    offers.sort((a, b) => compare(active(b), active(a)) || compare(a.path, b.path))
+    return renderMap(offers, chars)
   }
 
   /**
@@ -304,7 +262,7 @@ export class Store {
    * marked as having seen the database as it is now. Starting is the one write every session makes, so it
    * is also where the event log is kept from growing: sessions long unseen go, with their events.
    */
-  startSession(session: string, location: Location, limits: Limits = {}): Briefing {
+  startSession(session: string, location: Location, options: { mapChars?: number } = {}): Briefing {
     return this.transaction(() => {
       const before = new Date(Date.now() - SESSION_DAYS * 86_400_000).toISOString()
       this.sql("DELETE FROM memory_events WHERE session IN (SELECT id FROM sessions WHERE seen_at < ?)").run(
@@ -312,10 +270,10 @@ export class Store {
       )
       this.sql("DELETE FROM sessions WHERE seen_at < ?").run(before)
 
-      const briefing = this.briefing(location, limits)
+      const briefing = this.briefing(location, options)
       const rev = this.rev()
-      const shown = [...briefing.here, ...briefing.elsewhere].flatMap((group) => group.memories)
-      this.record(session, shown, "shown", rev)
+      const here = briefing.here.flatMap((group) => group.memories)
+      this.record(session, [...here, ...briefing.mapped], "shown", rev)
       this.seen(session, rev, true)
       return briefing
     })
@@ -901,6 +859,11 @@ function byRelevance(a: Memory, b: Memory): number {
 
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
+}
+
+/** The memories of each path in turn, in the order they came. */
+function byPath(paths: string[], memories: Memory[]): { path: string; memories: Memory[] }[] {
+  return paths.map((path) => ({ path, memories: memories.filter((memory) => memory.path === path) }))
 }
 
 /** A scope as the conditions of a WHERE clause, with their arguments. */

@@ -112,12 +112,13 @@ Elsewhere in this space, most recently active first, a few titles each. …
 - **Elsewhere**: the other paths of the space that hold live memories, ordered by their most relevant
   memory, then by path. Each offers its 3 most relevant memories, then up to 2 others with the highest
   `recall_count` above zero, as `[id] title`. Allowance 12,000 characters (`MMEM_MAP_CHARS`, or the host's
-  option; 0 for no map), counted over the path lines, the title lines and the `… N more` lines:
+  option; 0 for no map), counted over every line below the first with its line end; a line that does not
+  fit is not printed:
   1. Path lines `- path (live count)` are taken in order until they would pass a quarter of the allowance;
-     the paths left out are counted in a last line.
+     the paths left out are counted in a last line, `… N more paths: …`.
   2. Titles are dealt one to each listed path in turn, each path's first before any path's second. A path
-     whose next title does not fit gets no more. A path showing some but not all of its memories ends with
-     `… N more: recall(path: "<path>")`.
+     showing some but not all of its memories ends with `… N more: recall(path: "<path>")`, so a title is
+     taken only if it fits together with that line. A path whose next title does not fit gets no more.
 - Every memory in the block is recorded as `shown`. The same database state gives the same block.
 
 After compaction or `/clear`, the host injects the block again, as it then is.

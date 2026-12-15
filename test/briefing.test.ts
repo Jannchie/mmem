@@ -5,7 +5,7 @@ import { test } from "node:test"
 import { locate } from "../src/location.ts"
 import { renderContext } from "../src/render.ts"
 import { Session } from "../src/session.ts"
-import { Store } from "../src/store.ts"
+import { type Briefing, Store } from "../src/store.ts"
 import { useStore } from "./helpers.ts"
 
 const t = useStore()
@@ -22,6 +22,24 @@ function raw(sql: string, ...args: (string | number)[]) {
 function mapOf(text: string): string {
   const start = text.indexOf("Elsewhere in this space")
   return start < 0 ? "" : text.slice(start, text.indexOf("\n</mmem>"))
+}
+
+/** A briefing's map as it is printed: each path named with what it shows, and how many paths are left out. */
+function readMap(briefing: Briefing) {
+  const paths: { path: string; live: number; titles: string[]; more: number }[] = []
+  let morePaths = 0
+  for (const line of briefing.map) {
+    const header = /^- (\S+) \((\d+)\)$/.exec(line)
+    const title = /^ {2}\[\w{6}\] (.*)$/.exec(line)
+    const more = /^ {2}… (\d+) more: /.exec(line)
+    const left = /^… (\d+) more paths?: /.exec(line)
+    if (header) paths.push({ path: header[1]!, live: Number(header[2]), titles: [], more: 0 })
+    else if (title) paths.at(-1)!.titles.push(title[1]!)
+    else if (more) paths.at(-1)!.more = Number(more[1])
+    else if (left) morePaths = Number(left[1])
+    else assert.fail(`not a line of the map: ${line}`)
+  }
+  return { paths, morePaths }
 }
 
 test("a briefing lists every title of the session's own paths, and titles only", () => {
@@ -52,7 +70,8 @@ test("past its allowance, the session's own list keeps the most relevant and say
   assert.equal(all.here[0]!.memories.length, 20)
   assert.equal(all.moreHere, 0)
 
-  const cut = t.store.briefing(here, { hereChars: 600 })
+  const tight = Store.open({ db: t.db, hereChars: 600 })!
+  const cut = tight.briefing(here)
   const kept = cut.here[0]!.memories
   assert.ok(kept.length > 0 && kept.length < 20)
   assert.equal(cut.moreHere, 20 - kept.length)
@@ -68,7 +87,8 @@ test("past its allowance, the session's own list keeps the most relevant and say
   // A memory recalled lately counts as recent, whenever it was written.
   const oldest = all.here[0]!.memories.at(-1)!
   raw("UPDATE memories SET last_recalled_at = '2026-02-01T00:00:00.000Z' WHERE id = ?", oldest.id)
-  assert.equal(t.store.briefing(here, { hereChars: 600 }).here[0]!.memories[0]!.id, oldest.id)
+  assert.equal(tight.briefing(here).here[0]!.memories[0]!.id, oldest.id)
+  tight.close()
 })
 
 test("the map shows each other path's three most recent and two most recalled, then how many more", () => {
@@ -95,13 +115,15 @@ test("the map shows each other path's three most recent and two most recalled, t
   t.store.add({ path: "default/solo", text: "the only note of solo", createdAt: "2026-04-01" })
 
   const briefing = t.store.briefing(here)
-  const lib = briefing.elsewhere.find((entry) => entry.path === "default/lib")!
-  assert.deepEqual(
-    lib.memories.map((memory) => memory.text),
-    ["lib note 8", "lib note 7", "lib note 6", "lib note 1", "lib note 2"],
-  )
+  const lib = readMap(briefing).paths.find((entry) => entry.path === "default/lib")!
+  assert.deepEqual(lib.titles, ["lib note 8", "lib note 7", "lib note 6", "lib note 1", "lib note 2"])
   assert.equal(lib.live, 8)
   assert.equal(lib.more, 3)
+  // The memories given as shown are the ones printed.
+  assert.deepEqual(
+    briefing.mapped.map((memory) => memory.text),
+    [...lib.titles, "the only note of solo"],
+  )
 
   const map = mapOf(renderContext(here, briefing))
   assert.match(
@@ -126,7 +148,7 @@ test("paths are ordered by their latest activity, then by name; a session's own 
   t.store.add({ path: "default/c", text: "c note", createdAt: "2026-03-01" })
   const old = t.store.add({ path: "default/z", text: "z note", createdAt: "2026-01-01" }).memory
   t.store.add({ path: "tavern/kiri", text: "another space", createdAt: "2026-06-01" })
-  const paths = () => t.store.briefing(here).elsewhere.map((entry) => entry.path)
+  const paths = () => readMap(t.store.briefing(here)).paths.map((entry) => entry.path)
   assert.deepEqual(paths(), ["default/c", "default/a", "default/b", "default/z"])
 
   session("reader", here).call("recall", { id: old.id })
@@ -147,26 +169,36 @@ test("the map keeps to its allowance: names for a quarter of it, a title for eve
   const map = mapOf(renderContext(here, briefing))
   const body = map.slice(map.indexOf("\n") + 1)
   assert.ok(body.length <= 2000, `${body.length} characters`)
-  assert.ok(briefing.morePaths > 0)
-  assert.equal(briefing.elsewhere.length + briefing.morePaths, 30)
-  assert.match(map, new RegExp(`… ${briefing.morePaths} more paths`))
-  const names = briefing.elsewhere.map((entry) => `- ${entry.path} (${entry.live})\n`).join("")
+  const { paths, morePaths } = readMap(briefing)
+  assert.ok(morePaths > 0)
+  assert.equal(paths.length + morePaths, 30)
+  assert.match(map, new RegExp(`… ${morePaths} more paths`))
+  const names = paths.map((entry) => `- ${entry.path} (${entry.live})\n`).join("")
   assert.ok(names.length <= 500)
   // The most recently active paths are the ones named, and none shows two titles while another shows none.
-  assert.equal(briefing.elsewhere[0]!.path, "default/project-30")
-  const shown = briefing.elsewhere.map((entry) => entry.memories.length)
+  assert.equal(paths[0]!.path, "default/project-30")
+  const shown = paths.map((entry) => entry.titles.length)
   assert.ok(Math.max(...shown) - Math.min(...shown) <= 1, shown.join(" "))
   assert.ok(Math.max(...shown) >= 1)
+  assert.equal(
+    briefing.mapped.length,
+    shown.reduce((total, count) => total + count),
+  )
 
   // With room for everything offered, nothing is left out.
-  const roomy = t.store.briefing(here, { mapChars: 100_000 })
+  const roomy = readMap(t.store.briefing(here, { mapChars: 100_000 }))
   assert.equal(roomy.morePaths, 0)
-  assert.ok(roomy.elsewhere.every((entry) => entry.memories.length === 3 && entry.more === 1))
-  // And with none, there is no map.
-  assert.equal(
-    mapOf(renderContext(here, t.store.briefing(here, { mapChars: 0 }))).includes("project-30"),
-    false,
-  )
+  assert.ok(roomy.paths.every((entry) => entry.titles.length === 3 && entry.more === 1))
+  // A line that does not fit is not printed: with room for no name, only the count of paths; with room
+  // for not even that, or none at all, there is no map.
+  assert.deepEqual(t.store.briefing(here, { mapChars: 60 }).map, [
+    '… 30 more paths: recall(path: "*") lists everything.',
+  ])
+  for (const mapChars of [40, 0]) {
+    const none = t.store.briefing(here, { mapChars })
+    assert.deepEqual([none.map, none.mapped], [[], []])
+    assert.equal(mapOf(renderContext(here, none)), "")
+  }
 })
 
 test("the same database gives the same briefing, whoever opens it", () => {
@@ -203,18 +235,18 @@ test("every memory in a briefing is recorded as shown, so its end is told", () =
 test("the map's allowance comes from the session, the store, or MMEM_MAP_CHARS", () => {
   const here = locate({})
   t.store.add({ path: "default/lib", text: "lib builds with tsup" })
-  assert.equal(t.store.briefing(here).elsewhere.length, 1)
+  assert.equal(t.store.briefing(here).mapped.length, 1)
   assert.doesNotMatch(new Session(t.store, { id: "s", location: here, mapChars: 0 }).start(), /tsup/)
 
   const none = Store.open({ db: t.db, mapChars: 0 })!
-  assert.equal(none.briefing(here).elsewhere.length, 0)
+  assert.equal(none.briefing(here).mapped.length, 0)
   none.close()
 
   process.env.MMEM_MAP_CHARS = "0"
   try {
     const fromEnv = Store.open({ db: t.db })!
-    assert.equal(fromEnv.briefing(here).elsewhere.length, 0)
-    assert.equal(fromEnv.briefing(here, { mapChars: 500 }).elsewhere.length, 1)
+    assert.equal(fromEnv.briefing(here).mapped.length, 0)
+    assert.equal(fromEnv.briefing(here, { mapChars: 500 }).mapped.length, 1)
     fromEnv.close()
   } finally {
     delete process.env.MMEM_MAP_CHARS

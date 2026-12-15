@@ -12,22 +12,10 @@ const USAGE = `You have long-term memory (mmem), shared across your sessions and
 /** What a session is given at its start: how to use the memory, its own titles, then the map of the rest. */
 export function renderContext(location: Location, briefing: Briefing, note?: string): string {
   const where = `You are at ${location.path}; you see ${location.path === location.space ? "this space's root" : `${location.space} and the paths down to here`}.`
-  const groups = briefing.here.filter((group) => group.memories.length > 0)
-  const here =
-    groups.length === 0
-      ? "(no memories here yet)"
-      : groups.map(({ path, memories }) => `## ${path}\n${memories.map(hereLine).join("\n")}`).join("\n\n")
+  const here = renderGrouped(briefing.here.flatMap((group) => group.memories)) || "(no memories here yet)"
   const parts = [`${USAGE}\n${where}`, here]
   if (briefing.moreHere > 0) parts.push(hereMore(briefing.moreHere))
-  if (briefing.elsewhere.length > 0 || briefing.morePaths > 0) {
-    const lines = [MAP_INTRO]
-    for (const { path, live, memories, more } of briefing.elsewhere) {
-      lines.push(mapHeader(path, live), ...memories.map(mapLine))
-      if (more > 0 && memories.length > 0) lines.push(mapMore(path, more))
-    }
-    if (briefing.morePaths > 0) lines.push(mapMorePaths(briefing.morePaths))
-    parts.push(lines.join("\n"))
-  }
+  if (briefing.map.length > 0) parts.push([MAP_INTRO, ...briefing.map].join("\n"))
   if (note !== undefined) parts.push(note)
   return `<mmem>\n${parts.join("\n\n")}\n</mmem>`
 }
@@ -35,16 +23,69 @@ export function renderContext(location: Location, briefing: Briefing, note?: str
 const MAP_INTRO =
   "Elsewhere in this space, most recently active first, a few titles each. `recall` with a query searches all of it; with `path` it lists one path."
 
-// The lines of a briefing, one function each: what the store measures is what gets printed.
+// The lines of a briefing, one function each: what is measured is what gets printed.
 
 export const hereLine = (memory: Memory) => `- ${renderMemory(memory)}`
 export const hereMore = (count: number) =>
   `… ${count} more here, left out for room: \`recall\` without arguments lists them all, 50 a page.`
-export const mapHeader = (path: string, live: number) => `- ${path} (${live})`
-export const mapLine = (memory: Memory) => `  [${memory.id}] ${listed(memory.text)}`
-export const mapMore = (path: string, count: number) => `  … ${count} more: recall(path: "${path}")`
-export const mapMorePaths = (count: number) =>
+const mapHeader = (path: string, live: number) => `- ${path} (${live})`
+const mapLine = (memory: Memory) => `  [${memory.id}] ${listed(memory.text)}`
+const mapMore = (path: string, count: number) => `  … ${count} more: recall(path: "${path}")`
+const mapMorePaths = (count: number) =>
   `… ${count} more ${count === 1 ? "path" : "paths"}: recall(path: "*") lists everything.`
+
+/** A path the map may show: how many live memories it holds, and the ones it offers, first to show first. */
+export type MapOffer = { path: string; live: number; offered: Memory[] }
+
+/**
+ * The map of a space's other paths in at most `chars` characters, line ends counted: its lines, and the
+ * memories they show. Every line is taken only if it fits. Names come first, for at most a quarter of the
+ * room, then one line for the paths left out; titles are then dealt out one to each path in turn, so that
+ * every path named shows something before any shows much. A path showing some but not all of its memories
+ * ends by saying how many more it holds, and takes a title only while that line fits after it.
+ */
+export function renderMap(offers: MapOffer[], chars: number): { lines: string[]; shown: Memory[] } {
+  const cost = (line: string | undefined) => (line === undefined ? 0 : line.length + 1)
+  const paths: { offer: MapOffer; lines: string[]; shown: Memory[]; more?: string; full: boolean }[] = []
+  let names = 0
+  for (const offer of offers) {
+    const header = mapHeader(offer.path, offer.live)
+    if (names + cost(header) > chars / 4) break
+    names += cost(header)
+    paths.push({ offer, lines: [header], shown: [], full: false })
+  }
+  let room = chars - names
+  const take = (needed: number) => {
+    if (needed > room) return false
+    room -= needed
+    return true
+  }
+  const left = offers.length - paths.length
+  const last = left > 0 && take(cost(mapMorePaths(left))) ? [mapMorePaths(left)] : []
+
+  for (let turn = 0; paths.some((path) => !path.full); turn++) {
+    for (const path of paths.filter((path) => !path.full)) {
+      const { live, offered } = path.offer
+      const memory = offered[turn]
+      const more = live > turn + 1 ? mapMore(path.offer.path, live - turn - 1) : undefined
+      // The line saying how many more gives its room back to the one that takes its place.
+      if (memory === undefined || !take(cost(mapLine(memory)) + cost(more) - cost(path.more))) {
+        path.full = true
+        continue
+      }
+      path.lines.push(mapLine(memory))
+      path.shown.push(memory)
+      path.more = more
+    }
+  }
+  return {
+    lines: [
+      ...paths.flatMap((path) => [...path.lines, ...(path.more === undefined ? [] : [path.more])]),
+      ...last,
+    ],
+    shown: paths.flatMap((path) => path.shown),
+  }
+}
 
 /** Memories as `- [id] date title (source)` lines under a heading for each path. */
 export function renderGrouped(memories: Memory[]): string {

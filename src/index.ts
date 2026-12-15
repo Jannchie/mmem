@@ -7,7 +7,6 @@ export {
   type Briefing,
   type Change,
   type Filter,
-  type Limits,
   type Memory,
   type StoreOptions,
 } from "./store.ts"
