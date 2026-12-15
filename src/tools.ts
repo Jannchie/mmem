@@ -39,7 +39,7 @@ export const TOOLS = [
     name: "remember",
     title: "Remember",
     description:
-      "Save a memory for later sessions and other agents. Set replaces to the id of a memory this one makes outdated.",
+      "Save a memory for later sessions and other agents: only what they could not find out by reading the files, running a command or searching. Set replaces to the id of a memory this one makes outdated.",
     inputSchema: {
       type: "object",
       properties: {
