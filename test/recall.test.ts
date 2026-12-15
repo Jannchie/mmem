@@ -235,7 +235,7 @@ test("a notice gives titles only, and none for a change under the same title tha
   )
 })
 
-test("a database of schema 1 is brought up: the full-text index goes, the memories stay", () => {
+test("a database of schema 1 is brought up: the full-text index goes, the memories stay with \\n line ends", () => {
   const file = `${t.dir}/old.db`
   const old = new DatabaseSync(file)
   old.exec(`
@@ -256,12 +256,18 @@ test("a database of schema 1 is brought up: the full-text index goes, the memori
     CREATE TABLE memory_events (memory_id TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, rev INTEGER NOT NULL);
     CREATE TABLE sessions (id TEXT PRIMARY KEY, checked_rev INTEGER NOT NULL, seen_at TEXT NOT NULL);
     INSERT INTO memories (id, path, text, created_at, rev) VALUES ('abc123', 'default', '界面字体用鸿蒙黑体', '2026-11-11', 1);
+    INSERT INTO memories (id, path, text, created_at, rev)
+    VALUES ('def456', 'default', 'written on Windows' || char(13, 10, 13, 10) || 'in two' || char(13) || 'ways', '2026-11-11', 1);
     PRAGMA user_version = 1;
   `)
   old.close()
 
   const upgraded = Store.open({ db: file })!
   assert.equal(upgraded.search(locate({}), { query: "字体" }).memories[0]!.id, "abc123")
+  // Line ends are \n in every memory, so the same text brought in again is the one already there.
+  assert.equal(upgraded.get("def456")!.text, "written on Windows\n\nin two\nways")
+  const again = upgraded.add({ path: "default", text: "written on Windows\r\n\r\nin two\rways" })
+  assert.deepEqual([again.duplicate, again.memory.id], [true, "def456"])
   upgraded.purge(["abc123"])
   upgraded.close()
 

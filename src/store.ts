@@ -839,12 +839,16 @@ export class Store {
       throw new MemoryError(`${this.file} was written by a newer mmem (schema ${version}). Update mmem.`)
     if (version === SCHEMA_VERSION) return
     if (version === 1) {
-      // Schema 1 kept a full-text index. Search reads the memories themselves now, so it goes.
+      // Schema 1 kept a full-text index. Search reads the memories themselves now, so it goes. It also
+      // kept line ends as they were written: they become \n, as every memory written since has them.
       this.transaction(() =>
         this.db.exec(`
           DROP TRIGGER IF EXISTS memories_fts_insert;
           DROP TRIGGER IF EXISTS memories_fts_delete;
           DROP TABLE IF EXISTS memories_fts;
+          UPDATE memories
+          SET text = replace(replace(text, char(13) || char(10), char(10)), char(13), char(10))
+          WHERE instr(text, char(13)) > 0;
           PRAGMA user_version = ${SCHEMA_VERSION};
         `),
       )

@@ -39,8 +39,10 @@ whose id they point to through `ended_by`. Deleting for good (`purge`) is for pe
 
 `meta.rev` grows by one on every write.
 
-Version 1 also kept an FTS5 table, `memories_fts`, and two triggers. Opening a version 1 database drops
-them and sets `user_version` to 2; an implementation refuses a database whose version is above its own.
+Version 1 also kept an FTS5 table, `memories_fts`, and two triggers, and stored line ends as they were
+written. Opening a version 1 database drops the table and the triggers, rewrites `\r\n` and `\r` in every
+text as `\n` (the one time a text changes), and sets `user_version` to 2; an implementation refuses a
+database whose version is above its own.
 
 ## Titles
 
