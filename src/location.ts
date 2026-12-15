@@ -18,7 +18,10 @@ export type Location = {
 export type Where = {
   space?: string
   persona?: string
-  /** The working directory. The home directory is no project: a session there stands at the persona or the space. */
+  /**
+   * The working directory. The home directory is no project, and neither is the root of a file system:
+   * a session there stands at the persona or the space.
+   */
   cwd?: string
   /** The home directory, when it is not the user's own. */
   home?: string
@@ -82,12 +85,14 @@ function findProjectRoot(cwd: string): string {
 }
 
 /**
- * The workspace's directory name, made safe as a path segment; none for the home directory, which is
- * where a person works on nothing in particular. Two directories of one name are one workspace.
+ * The workspace's directory name, made safe as a path segment. None for the home directory, which is
+ * where a person works on nothing in particular, nor for the root of a file system, which is where a
+ * host starts what it has given no directory, and has no name. Two directories of one name are one
+ * workspace.
  */
 export function workspaceKey(cwd: string, home: string = homedir()): string | undefined {
   const root = findProjectRoot(cwd)
-  return samePath(root, home) ? undefined : safeName(basename(root))
+  return samePath(root, home) || dirname(root) === root ? undefined : safeName(basename(root))
 }
 
 /** One directory, however written: links, 8.3 names and case resolved where the disk can say. */

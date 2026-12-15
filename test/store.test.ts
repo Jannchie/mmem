@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, parse } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 
@@ -300,9 +300,10 @@ test("brief says which kind it gives, and a host can keep notices out of tool re
   assert.equal(briefed.brief({ fresh: true })?.kind, "briefing")
 })
 
-test("the home directory is no project: a session there stands at the space root", () => {
+test("the home directory is no project, nor a file system's root: a session there stands at the space root", () => {
   assert.equal(locate({ cwd: t.dir, home: t.dir }).path, "default")
   assert.equal(locate({ cwd: t.dir, home: t.dir, persona: "Kiri" }).path, "default/kiri")
   assert.equal(locate({ cwd: repo("app"), home: t.dir }).path, "default/app")
   assert.equal(workspaceKey(t.dir, t.dir), undefined)
+  assert.equal(locate({ cwd: parse(t.dir).root, home: t.dir }).path, "default")
 })

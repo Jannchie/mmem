@@ -62,8 +62,8 @@ replaced by `-`.
 - Below it, the host may add a **persona** segment, then a **workspace** segment: the directory name of the
   main worktree of the git repository containing the working directory (linked worktrees share it;
   submodules are their own), or the working directory's name outside git. The home directory is no
-  workspace: a session there stands at the persona, or the space. Two directories of the same name are one
-  workspace.
+  workspace, and neither is the root of a file system: a session there stands at the persona, or the
+  space. Two directories of the same name are one workspace.
 - `remember` writes at the session's path, or at the space root with `global`. `forget` and `replaces`
   reach the session's own path and its ancestors only.
 - Reading reaches the whole space: a briefing maps it, `recall` searches and opens anywhere in it. Nothing

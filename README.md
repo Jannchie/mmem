@@ -74,7 +74,7 @@ tavern/小雪                 a companion app's persona, in a space of its own
 ```
 
 The project is the directory's name, so two directories of the same name share their memories. The home
-directory is no project: a session there stands at the space root.
+directory is no project, nor is a drive or file system root: a session there stands at the space root.
 
 ## As a library
 
