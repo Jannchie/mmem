@@ -1,8 +1,8 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs"
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 
-import { locate, safeName } from "./location.ts"
+import { locate, normalizePath, statOrUndefined } from "./location.ts"
 import { type Store } from "./store.ts"
 
 /** A memory found in another tool's files, with where it goes in mmem. */
@@ -83,7 +83,7 @@ function pathFor(space: string | undefined, home: string, cwd: string | undefine
   const dir = cwd ?? restoreDir(project)
   if (dir !== undefined) return locate({ space, cwd: dir, home }).path
   // No session log, and no such directory any more: the project's name is the best name there is.
-  return `${locate({ space }).space}/${safeName(project)}`
+  return normalizePath(`${locate({ space }).space}/${project}`)
 }
 
 /**
@@ -96,7 +96,7 @@ function pathFor(space: string | undefined, home: string, cwd: string | undefine
 export function restoreDir(project: string): string | undefined {
   const drive = /^([A-Za-z])--(.*)$/.exec(project)
   const root = drive !== null ? `${drive[1]}:\\` : project.startsWith("-") ? "/" : undefined
-  if (root === undefined || !isDirectory(root)) return undefined
+  if (root === undefined || !statOrUndefined(root)?.isDirectory()) return undefined
   const found: string[] = []
   descend(root, (drive !== null ? drive[2]! : project.slice(1)).toLowerCase(), 0, found)
   return found.length === 1 ? found[0] : undefined
@@ -105,29 +105,13 @@ export function restoreDir(project: string): string | undefined {
 function descend(dir: string, rest: string, depth: number, found: string[]) {
   if (rest === "") return void found.push(dir)
   if (depth > 64) return
-  for (const name of entries(dir)) {
+  for (const name of list(dir)) {
     const coded = name.replace(/[^a-zA-Z0-9]/g, "-").toLowerCase()
     if (rest !== coded && !rest.startsWith(`${coded}-`)) continue
     const path = join(dir, name)
-    if (!isDirectory(path)) continue
+    if (!statOrUndefined(path)?.isDirectory()) continue
     descend(path, rest === coded ? "" : rest.slice(coded.length + 1), depth + 1, found)
     if (found.length > 1) return
-  }
-}
-
-function entries(dir: string): string[] {
-  try {
-    return readdirSync(dir)
-  } catch {
-    return []
-  }
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory()
-  } catch {
-    return false
   }
 }
 
@@ -201,8 +185,13 @@ function day(value: string | Date | undefined): string | undefined {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
+/** The names in a directory, sorted; none when it is not there or cannot be read. */
 function list(dir: string): string[] {
-  return existsSync(dir) ? readdirSync(dir).sort() : []
+  try {
+    return readdirSync(dir).sort()
+  } catch {
+    return []
+  }
 }
 
 function head(file: string, bytes: number): string {

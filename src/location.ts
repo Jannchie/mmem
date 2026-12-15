@@ -135,7 +135,7 @@ function readText(path: string): string {
   }
 }
 
-function statOrUndefined(path: string) {
+export function statOrUndefined(path: string) {
   try {
     return statSync(path)
   } catch {
