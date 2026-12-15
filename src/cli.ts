@@ -4,7 +4,7 @@ import { parseArgs } from "node:util"
 
 import { fromHook, processSession } from "./host.ts"
 import { locate } from "./location.ts"
-import { renderContext, renderExport, renderGrouped } from "./render.ts"
+import { renderChanges, renderContext, renderExport, renderGrouped } from "./render.ts"
 import { Session } from "./session.ts"
 import { databasePath, Store } from "./store.ts"
 import { listed, searchTerms } from "./title.ts"
@@ -171,15 +171,22 @@ async function hook() {
   const event = flags.turn ? "UserPromptSubmit" : "SessionStart"
   let out: string | undefined
   try {
-    const location = locate({ space, persona, cwd: input.cwd ?? process.cwd() })
-    if (input.session === undefined) {
-      // Run by hand: nobody to keep track of, so the same as `mmem show`.
-      if (!flags.turn) out = renderContext(location, store.briefing(location))
+    if (flags.turn) {
+      // Run before every turn, and what changed is the same wherever the session stands: the location is
+      // not worked out. Run by hand there is nobody to tell.
+      const changes = input.session === undefined ? undefined : store.changesSince(input.session)
+      if (changes !== undefined) out = renderChanges(changes)
     } else {
-      const session = new Session(store, { id: input.session, location })
-      // A resumed session still holds what it was shown: tell it only what changed, keeping history
-      // append-only. A new, cleared or compacted one has lost it and gets everything again.
-      out = flags.turn ? session.update() : input.resumed ? session.resume() : session.start()
+      const location = locate({ space, persona, cwd: input.cwd ?? process.cwd() })
+      if (input.session === undefined) {
+        // Run by hand: nobody to keep track of, so the same as `mmem show`.
+        out = renderContext(location, store.briefing(location))
+      } else {
+        const session = new Session(store, { id: input.session, location })
+        // A resumed session still holds what it was shown: tell it only what changed, keeping history
+        // append-only. A new, cleared or compacted one has lost it and gets everything again.
+        out = input.resumed ? session.resume() : session.start()
+      }
     }
   } finally {
     store.close()

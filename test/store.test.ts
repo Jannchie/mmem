@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
 import { join, parse } from "node:path"
+import { fileURLToPath } from "node:url"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 
@@ -306,4 +308,26 @@ test("the home directory is no project, nor a file system's root: a session ther
   assert.equal(locate({ cwd: repo("app"), home: t.dir }).path, "default/app")
   assert.equal(workspaceKey(t.dir, t.dir), undefined)
   assert.equal(locate({ cwd: parse(t.dir).root, home: t.dir }).path, "default")
+})
+
+test("mmem hook --turn tells a session what changed, and nothing when nothing did", () => {
+  const here = locate({})
+  const old = t.store.remember(here, { text: "tests run with jest" }).memory
+  session("s", here).start()
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
+  const turn = (...args: string[]) =>
+    execFileSync(process.execPath, [cli, "hook", "--turn", ...args], {
+      encoding: "utf8",
+      input: JSON.stringify({ session_id: "s", cwd: t.dir }),
+      env: { ...process.env, MMEM_DB: t.db, NODE_NO_WARNINGS: "1" },
+    })
+  assert.equal(turn(), "")
+  t.store.forget([old.id])
+  const told = JSON.parse(turn("--json")).hookSpecificOutput
+  assert.equal(told.hookEventName, "UserPromptSubmit")
+  assert.match(
+    told.additionalContext,
+    new RegExp(`^<mmem-update>[^]*\\[${old.id}\\] tests run with jest: forgotten\\.`),
+  )
+  assert.equal(turn(), "")
 })

@@ -90,6 +90,9 @@ export type StoreOptions = Limits & {
   home?: string
 }
 
+/** Which memories to read: a `Filter` without what orders and cuts them. */
+type Scope = Omit<Filter, "query" | "limit">
+
 export class MemoryError extends Error {}
 
 const SCHEMA_VERSION = 2
@@ -120,6 +123,10 @@ const SIMILAR = 0.12
  * was last recalled. Not rowid: imported memories arrive in file order, whatever their dates.
  */
 const KEY = "max(m.created_at, coalesce(m.last_recalled_at, ''))"
+
+/** A memory's columns with its text cut to the first line: all that a comparison of titles reads. */
+const TITLE_ONLY = `m.id, m.path, substr(m.text, 1, instr(m.text || char(10), char(10)) - 1) AS text,
+  m.created_at, m.source, m.ended_at, m.ended_by, m.shown_count, m.recall_count, m.last_recalled_at`
 
 /** A session unseen for this many days is dropped, with its events, when another one starts. */
 const SESSION_DAYS = 30
@@ -157,7 +164,9 @@ export class Store {
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
     this.db = new DatabaseSync(file, { timeout: 5000 })
     try {
-      this.db.exec("PRAGMA synchronous = NORMAL")
+      // Room for 16 MB of pages, eight times SQLite's default: reading every memory, as a search does,
+      // otherwise fetches most pages from the file again each time.
+      this.db.exec("PRAGMA synchronous = NORMAL; PRAGMA cache_size = -16000")
       this.migrate()
     } catch (error) {
       // A database that cannot be used must not stay open: on Windows the handle keeps the file locked.
@@ -331,7 +340,7 @@ export class Store {
   ): { memories: Memory[]; terms: string[]; scope: string } {
     const scope = input.path === undefined ? location.space : this.within(location, input.path)
     const terms = searchTerms(input.query)
-    const memories = this.ranked(this.rows({ below: scope, ended: input.ended }), terms)
+    const memories = this.ranked(this.scan({ below: scope, ended: input.ended }), terms)
       .slice(0, SEARCH_LIMIT)
       .map(({ memory }) => memory)
     if (input.session !== undefined)
@@ -351,28 +360,11 @@ export class Store {
     location: Location,
     input: { path?: string; ended?: boolean; cursor?: string; session?: string } = {},
   ): { memories: Memory[]; next?: string } {
-    const where: string[] = []
-    const args: string[] = []
-    if (input.path === undefined) {
-      const paths = visiblePaths(location)
-      where.push(`m.path IN (${marks(paths)})`)
-      args.push(...paths)
-    } else {
-      const below = this.within(location, input.path)
-      where.push("(m.path = ? OR m.path LIKE ? ESCAPE '\\')")
-      args.push(below, `${escapeLike(below)}/%`)
-    }
-    if (input.ended !== true) where.push("m.ended_at IS NULL")
-    if (input.cursor !== undefined) {
-      const [key, id] = fromCursor(input.cursor)
-      where.push(`(${KEY} < ? OR (${KEY} = ? AND m.id > ?))`)
-      args.push(key, key, id)
-    }
-    const rows = this.all(
-      `SELECT m.* FROM memories m WHERE ${where.join(" AND ")} ORDER BY ${KEY} DESC, m.id LIMIT ?`,
-      ...args,
-      PAGE + 1,
-    )
+    const scope =
+      input.path === undefined
+        ? { paths: visiblePaths(location) }
+        : { below: this.within(location, input.path) }
+    const rows = this.rows({ ...scope, ended: input.ended }, { cursor: input.cursor, limit: PAGE + 1 })
     const memories = rows.slice(0, PAGE)
     if (input.session !== undefined) this.record(input.session, memories, "shown")
     const last = memories.at(-1)
@@ -401,14 +393,14 @@ export class Store {
     if (written.duplicate) return { memory: written.memory, duplicate: true, similar: [] }
 
     // Title against title: two memories make the same point when their titles do, not when one's detail
-    // happens to hold the other's words.
+    // happens to hold the other's words. So only titles are read, and then the few similar ones whole.
     const terms = searchTerms(firstLine(written.memory.text))
-    const ranked = this.ranked(this.rows({ below: location.space }), terms, true)
+    const ranked = this.ranked(this.scan({ below: location.space }, TITLE_ONLY), terms)
     const own = ranked.find(({ memory }) => memory.id === written.memory.id)?.score ?? 0
     const similar = ranked
       .filter(({ memory, score }) => memory.id !== written.memory.id && score >= own * SIMILAR)
       .slice(0, 3)
-      .map(({ memory }) => memory)
+      .flatMap(({ memory }) => this.get(memory.id) ?? [])
     if (input.session !== undefined) this.record(input.session, similar, "similar")
     return { memory: written.memory, duplicate: false, replaced, similar }
   }
@@ -485,7 +477,9 @@ export class Store {
    */
   changesSince(session: string): Change[] | undefined {
     const row = this.sql(
-      "SELECT checked_rev AS checked, (SELECT max(ended_rev) FROM memories) AS ended FROM sessions WHERE id = ?",
+      // Said the way the index on ended_rev is defined, so that it answers instead of every memory.
+      `SELECT checked_rev AS checked, (SELECT max(ended_rev) FROM memories WHERE ended_rev IS NOT NULL) AS ended
+       FROM sessions WHERE id = ?`,
     ).get(session)
     if (row === undefined || row.ended === null || Number(row.ended) <= Number(row.checked)) return undefined
     return this.transaction(() => {
@@ -526,49 +520,51 @@ export class Store {
   /** Memories matching a filter: by relevance to the query, or most relevant first without one. */
   list(filter: Filter): Memory[] {
     const limit = filter.limit ?? 1000
-    const rows = this.rows(filter)
     const terms = searchTerms(filter.query ?? "")
-    if ((filter.query ?? "").trim() === "") return rows.slice(0, limit)
-    return this.ranked(rows, terms)
+    if (terms.length === 0) return this.rows(filter, { limit })
+    return this.ranked(this.scan(filter), terms)
       .slice(0, limit)
       .map(({ memory }) => memory)
   }
 
-  /** Every memory a filter lets through, most relevant first. */
-  private rows(filter: Omit<Filter, "query" | "limit">): Memory[] {
-    const where = ["1 = 1"]
-    const args: string[] = []
-    if (filter.paths !== undefined) {
-      where.push(`m.path IN (${marks(filter.paths)})`)
-      args.push(...filter.paths)
+  /**
+   * The memories a scope lets through, most relevant first: all of them, or at most `limit`, starting
+   * after the memory `cursor` names.
+   */
+  private rows(scope: Scope, page: { cursor?: string; limit?: number } = {}): Memory[] {
+    const { where, args } = conditions(scope)
+    if (page.cursor !== undefined) {
+      const [key, id] = fromCursor(page.cursor)
+      where.push(`(${KEY} < ? OR (${KEY} = ? AND m.id > ?))`)
+      args.push(key, key, id)
     }
-    if (filter.below !== undefined) {
-      where.push("(m.path = ? OR m.path LIKE ? ESCAPE '\\')")
-      args.push(filter.below, `${escapeLike(filter.below)}/%`)
-    }
-    if (filter.ended !== true) where.push("m.ended_at IS NULL")
-    if (filter.unused === true) where.push("m.recall_count = 0")
     return this.all(
-      `SELECT m.* FROM memories m WHERE ${where.join(" AND ")} ORDER BY ${KEY} DESC, m.id`,
+      `SELECT m.* FROM memories m WHERE ${where.join(" AND ")} ORDER BY ${KEY} DESC, m.id LIMIT ?`,
       ...args,
+      page.limit ?? -1,
     )
+  }
+
+  /**
+   * The same memories in no order, for a search to score: sorting them whole is the slow part of reading
+   * them, and a search orders only what it finds.
+   */
+  private scan(scope: Scope, columns = "m.*"): Memory[] {
+    const { where, args } = conditions(scope)
+    return this.all(`SELECT ${columns} FROM memories m WHERE ${where.join(" AND ")}`, ...args)
   }
 
   /**
    * The memories holding any of the terms, best first. A term weighs more the fewer memories hold it, and
    * a memory scores the weights of the terms it holds, twice over for a term in its title: detail is long
-   * and holds many words in passing. Equal scores keep the order given. Every memory is read: at the size
-   * of one person's memory that takes milliseconds and needs no index to keep in step. With `titlesOnly`
-   * the detail is not read at all.
+   * and holds many words in passing. Of equal scores the most relevant comes first. Every memory is read:
+   * at the size of one person's memory that takes milliseconds and needs no index to keep in step.
+   * Memories given without their detail are compared by title alone.
    */
-  private ranked(
-    memories: Memory[],
-    terms: string[],
-    titlesOnly = false,
-  ): { memory: Memory; score: number }[] {
+  private ranked(memories: Memory[], terms: string[]): { memory: Memory; score: number }[] {
     if (terms.length === 0 || memories.length === 0) return []
     const titles = memories.map((memory) => firstLine(memory.text).toLowerCase())
-    const texts = titlesOnly ? titles : memories.map((memory) => memory.text.toLowerCase())
+    const texts = memories.map((memory) => memory.text.toLowerCase())
     const scores = memories.map(() => 0)
     for (const term of terms) {
       const holds = texts.map((text) => text.includes(term))
@@ -580,10 +576,9 @@ export class Store {
       })
     }
     return memories
-      .map((memory, index) => ({ memory, score: scores[index]!, index }))
+      .map((memory, index) => ({ memory, score: scores[index]! }))
       .filter(({ score }) => score > 0)
-      .sort((a, b) => b.score - a.score || a.index - b.index)
-      .map(({ memory, score }) => ({ memory, score }))
+      .sort((a, b) => b.score - a.score || byRelevance(a.memory, b.memory))
   }
 
   /** A recall path resolved inside the location's space; a session never reads another space. */
@@ -906,6 +901,23 @@ function byRelevance(a: Memory, b: Memory): number {
 
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
+}
+
+/** A scope as the conditions of a WHERE clause, with their arguments. */
+function conditions(scope: Scope): { where: string[]; args: string[] } {
+  const where = ["1 = 1"]
+  const args: string[] = []
+  if (scope.paths !== undefined) {
+    where.push(`m.path IN (${marks(scope.paths)})`)
+    args.push(...scope.paths)
+  }
+  if (scope.below !== undefined) {
+    where.push("(m.path = ? OR m.path LIKE ? ESCAPE '\\')")
+    args.push(scope.below, `${escapeLike(scope.below)}/%`)
+  }
+  if (scope.ended !== true) where.push("m.ended_at IS NULL")
+  if (scope.unused === true) where.push("m.recall_count = 0")
+  return { where, args }
 }
 
 function inSpace(path: string, space: string): boolean {
