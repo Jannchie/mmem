@@ -17,5 +17,7 @@ export default defineConfig({
       transformIndexHtml: (html) => html.replace("</head>", `<script>${schemeScript()}</script></head>`),
     },
   ],
+  // One Vue, also when Roku UI is linked from a checkout with a Vue of its own.
+  resolve: { dedupe: ["vue"] },
   build: { outDir: "../dist/ui", emptyOutDir: true },
 })

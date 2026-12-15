@@ -22,29 +22,35 @@ table tbody tr.open-row--open > td {
   background: var(--surface);
 }
 
-/* A pane beside the list: the detail of the row that is open. Its width is set by the view. */
-.side-pane {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  min-height: 0;
-  border-left: 1px solid var(--line);
+/* A part of a path that leads to it: in the page title and over a memory's detail. */
+.crumb {
+  max-width: 14rem;
+  padding: 0.125rem 0.375rem;
+  margin: 0 -0.125rem;
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  transition: background-color var(--duration-fast) var(--ease);
 }
 
-.side-pane__head {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 0.25rem;
-  min-height: 3.25rem;
-  padding: 0 0.75rem 0 1rem;
+.crumb:hover {
+  background: var(--fill-hover);
+  color: var(--text);
 }
 
-.side-pane__body {
-  flex: 1;
-  min-height: 0;
-  padding: 0.25rem 1rem 2rem;
-  overflow-y: auto;
+.crumb-sep {
+  padding: 0 0.25rem;
+  color: var(--text-3);
+}
+
+/* Below 768px nothing fits beside the tree: the detail covers it. */
+@media (max-width: 767px) {
+  .side-pane {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    width: auto !important;
+    background: var(--surface);
+  }
 }
 
 /* One figure of the store, on a panel. */

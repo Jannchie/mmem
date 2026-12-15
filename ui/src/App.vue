@@ -2,6 +2,7 @@
 import {
   RButton,
   RConfirmHost,
+  RMenuHost,
   RResizeHandle,
   RSegmented,
   RToastHost,
@@ -90,8 +91,7 @@ onUnmounted(() => {
         </RButton>
       </nav>
 
-      <!-- A view puts what it adds to the sidebar here: the paths of the memories. -->
-      <div id="mmem-side" class="flex min-h-0 flex-1 flex-col" />
+      <div class="flex-1" />
 
       <div class="flex shrink-0 flex-col gap-2 px-1 pb-1">
         <div v-if="release?.newer" v-tooltip="`This is ${release.version}`" class="callout callout--warning">
@@ -129,5 +129,6 @@ onUnmounted(() => {
   </div>
 
   <RToastHost />
+  <RMenuHost />
   <RConfirmHost confirm-label="Confirm" cancel-label="Cancel" />
 </template>

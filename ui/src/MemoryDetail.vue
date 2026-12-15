@@ -8,7 +8,7 @@ import {
   useToast,
   vTooltip,
 } from "@roku-ui/vue"
-import { ref, useTemplateRef, watch } from "vue"
+import { computed, ref, useTemplateRef, watch } from "vue"
 
 import { ago, api, type EventKind, type MemoryDetail, rev, titleOf } from "./api"
 
@@ -16,8 +16,31 @@ const props = defineProps<{
   id: string
   /** The paths there are, offered where the memory's path is edited. */
   paths: ComboboxOption[]
+  /** Whether the tree has a memory before or after this one. */
+  hasPrev?: boolean
+  hasNext?: boolean
+  /** Whether Back and Forward lead anywhere. */
+  canBack?: boolean
+  canForward?: boolean
 }>()
-const emit = defineEmits<{ close: []; open: [id: string] }>()
+const emit = defineEmits<{
+  close: []
+  open: [id: string]
+  /** The memory before (-1) or after (1) in the tree. */
+  step: [step: 1 | -1]
+  /** Show this row in the tree. */
+  reveal: [key: string]
+  /** Show only this path in the tree. */
+  zoom: [path: string]
+  back: []
+  forward: []
+}>()
+
+/** The memory's path, a part at a time. */
+const crumbs = computed(() => {
+  const parts = (detail.value?.memory.path ?? "").split("/")
+  return parts.map((name, i) => ({ name, path: parts.slice(0, i + 1).join("/") }))
+})
 
 const detail = ref<MemoryDetail>()
 const text = ref("")
@@ -80,13 +103,75 @@ const KIND: Record<EventKind, string> = {
 <template>
   <aside class="side-pane">
     <div class="side-pane__head">
-      <span class="font-mono">{{ id }}</span>
-      <RButton :copy="id" label="Copy id" copied-label="Copied" size="sm" />
-      <span v-if="detail?.memory.endedAt" class="chip chip--sm num ml-1">
-        ended {{ detail.memory.endedAt }}
-      </span>
-      <RButton class="ml-auto" icon="ri ri-x" label="Close" @click="emit('close')" />
+      <RButton
+        variant="ghost"
+        size="sm"
+        icon="i-jannchie-arrow-left"
+        label="Back"
+        :disabled="!canBack"
+        @click="emit('back')"
+      />
+      <RButton
+        variant="ghost"
+        size="sm"
+        icon="i-jannchie-arrow-right"
+        label="Forward"
+        :disabled="!canForward"
+        @click="emit('forward')"
+      />
+      <span class="mx-1 h-4 w-px bg-line" aria-hidden="true" />
+      <RButton
+        variant="ghost"
+        size="sm"
+        icon="i-jannchie-chevron-up"
+        label="Previous memory"
+        :disabled="!hasPrev"
+        @click="emit('step', -1)"
+      />
+      <RButton
+        variant="ghost"
+        size="sm"
+        icon="i-jannchie-chevron-down"
+        label="Next memory"
+        :disabled="!hasNext"
+        @click="emit('step', 1)"
+      />
+      <span class="ml-2 font-mono text-xs text-text-3 max-md:hidden">{{ id }}</span>
+      <RButton :copy="id" label="Copy id" copied-label="Copied" size="sm" variant="ghost" />
+      <span class="ml-auto" aria-hidden="true" />
+      <!-- Below 768px the detail covers the table, so there is nothing to show it in. -->
+      <RButton
+        class="max-md:hidden"
+        variant="ghost"
+        size="sm"
+        icon="i-jannchie-locate"
+        label="Show in the tree"
+        @click="emit('reveal', 'm:' + id)"
+      />
+      <RButton variant="ghost" size="sm" icon="ri ri-x" label="Close" @click="emit('close')" />
     </div>
+
+    <nav
+      v-if="detail"
+      class="flex shrink-0 flex-wrap items-center gap-y-1 px-4 pb-2 text-[0.8125rem]"
+      aria-label="Path"
+    >
+      <template v-for="(crumb, i) in crumbs" :key="crumb.path">
+        <span v-if="i > 0" class="crumb-sep" aria-hidden="true">/</span>
+        <button
+          v-tooltip="'Show in the tree'"
+          type="button"
+          class="crumb"
+          @click="emit('reveal', 'f:' + crumb.path)"
+          @dblclick="emit('zoom', crumb.path)"
+        >
+          {{ crumb.name }}
+        </button>
+      </template>
+      <span v-if="detail.memory.endedAt" class="chip chip--sm num ml-2"
+        >ended {{ detail.memory.endedAt }}</span
+      >
+    </nav>
 
     <div v-if="detail" class="side-pane__body flex flex-col gap-6">
       <form class="flex flex-col gap-2" @submit.prevent="save">
