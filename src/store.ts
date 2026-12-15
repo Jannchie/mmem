@@ -575,13 +575,13 @@ export class Store {
   sessions(limit = 200) {
     return this.sql(
       `SELECT s.id, s.seen_at AS seenAt,
-         total(e.kind = 'shown') AS shown, total(e.kind IN ('recalled', 'opened')) AS recalled,
+         total(e.kind = 'shown') AS shown, total(e.kind IN (${marks(USED)})) AS recalled,
          total(e.kind = 'written') AS written, total(e.kind IN ('replaced', 'forgotten')) AS ended,
          total(e.kind = 'notified') AS notified
        FROM (SELECT * FROM sessions ORDER BY seen_at DESC LIMIT ?) s
        LEFT JOIN memory_events e ON e.session = s.id
        GROUP BY s.id ORDER BY s.seen_at DESC`,
-    ).all(limit) as {
+    ).all(...USED, limit) as {
       id: string
       seenAt: string
       shown: number

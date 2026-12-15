@@ -4,10 +4,10 @@ import { parseArgs } from "node:util"
 
 import { fromHook, processSession } from "./host.ts"
 import { locate } from "./location.ts"
-import { renderChanges, renderContext, renderExport, renderGrouped } from "./render.ts"
+import { renderChanges, renderContext, renderExport, renderSearch } from "./render.ts"
 import { Session } from "./session.ts"
 import { databasePath, Store } from "./store.ts"
-import { listed, searchTerms } from "./title.ts"
+import { listed } from "./title.ts"
 
 const HELP = `mmem: memory shared by your agents
 
@@ -95,21 +95,13 @@ else
       withStore((store) => {
         const query = rest.join(" ")
         const location = locate({ space, persona, cwd: process.cwd() })
-        if (searchTerms(query).length === 0) {
+        if (query.trim() === "") {
           console.error("Search for what? mmem search <words> [--path <path>] [--ended]")
           process.exitCode = 1
           return
         }
-        const { memories, terms, scope } = store.search(location, {
-          query,
-          path: flags.path,
-          ended: flags.ended,
-        })
-        console.log(
-          memories.length === 0
-            ? `No memories hold any of: ${terms.join(", ")} (searched ${scope === location.space ? `all of ${scope}` : `${scope} and below`}).`
-            : renderGrouped(memories),
-        )
+        const found = store.search(location, { query, path: flags.path, ended: flags.ended })
+        console.log(renderSearch(found, location.space))
       })
       break
     case "hook":

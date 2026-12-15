@@ -1,6 +1,13 @@
 import { text } from "./host.ts"
 import { type Location } from "./location.ts"
-import { renderChanges, renderContext, renderGrouped, renderMemory, renderWhole } from "./render.ts"
+import {
+  renderChanges,
+  renderContext,
+  renderGrouped,
+  renderMemory,
+  renderSearch,
+  renderWhole,
+} from "./render.ts"
 import { MemoryError, type Store } from "./store.ts"
 import { listed } from "./title.ts"
 
@@ -138,13 +145,8 @@ export class Session {
     if (id !== undefined) return renderWhole(store.read(location, id, session))
 
     const query = text(args.query)
-    if (query !== undefined) {
-      const { memories, terms, scope } = store.search(location, { query, path, ended, session })
-      if (memories.length > 0) return renderGrouped(memories)
-      const where = scope === location.space ? `all of ${scope}` : `${scope} and below`
-      const wider = scope === location.space ? "" : " Leave out path to search the whole space."
-      return `No memories hold any of: ${terms.join(", ")} (searched ${where}). Try other words for it, in each language it may be written in.${wider}`
-    }
+    if (query !== undefined)
+      return renderSearch(store.search(location, { query, path, ended, session }), location.space, true)
 
     const { memories, next } = store.page(location, { path, ended, cursor: text(args.cursor), session })
     if (memories.length === 0) return "No memories found."

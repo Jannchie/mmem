@@ -1,6 +1,6 @@
 import type { Location } from "./location.ts"
 import type { Briefing, Change, Memory } from "./store.ts"
-import { listed } from "./title.ts"
+import { firstLine, listed } from "./title.ts"
 
 const USAGE = `You have long-term memory (mmem), shared across your sessions and with other agents working in the same space. Below are the titles of everything it holds for where you are, then a few from each other place in the space.
 - A memory's first line is its title, and titles are all that lists show. Open one with \`recall\` and its \`id\` to read the rest, shown as (+N lines).
@@ -87,12 +87,10 @@ export function renderMap(offers: MapOffer[], chars: number): { lines: string[];
   }
 }
 
-/** Memories as `- [id] date title (source)` lines under a heading for each path. */
-export function renderGrouped(memories: Memory[]): string {
+/** Memories as one line each under a heading for each path: `- [id] date title (source)` unless told otherwise. */
+export function renderGrouped(memories: Memory[], line: (memory: Memory) => string = hereLine): string {
   const groups = Map.groupBy(memories, (memory) => memory.path)
-  return [...groups]
-    .map(([path, group]) => `## ${path}\n${group.map((memory) => `- ${renderMemory(memory)}`).join("\n")}`)
-    .join("\n\n")
+  return [...groups].map(([path, group]) => `## ${path}\n${group.map(line).join("\n")}`).join("\n\n")
 }
 
 /** `[id] date title (+N lines) (source)`, marked when ended. */
@@ -105,15 +103,31 @@ export function renderWhole(memory: Memory): string {
   return `## ${memory.path}\n[${memory.id}] ${memory.createdAt}${tail(memory)}\n${memory.text}`
 }
 
-/** Every memory in full, for people: the body indented under its title. */
+/** Every memory in full, for people: the detail indented under its title. */
 export function renderExport(memories: Memory[]): string {
-  const groups = Map.groupBy(memories, (memory) => memory.path)
-  const whole = (memory: Memory) => {
-    const [title = "", ...body] = memory.text.split("\n")
-    const rest = body.map((line) => (line === "" ? "" : `  ${line}`)).join("\n")
-    return `- [${memory.id}] ${memory.createdAt} ${title}${tail(memory)}${rest === "" ? "" : `\n${rest}`}`
-  }
-  return [...groups].map(([path, group]) => `## ${path}\n${group.map(whole).join("\n")}`).join("\n\n")
+  return renderGrouped(memories, (memory) => {
+    const detail = memory.text.split("\n").slice(1)
+    return [
+      `- [${memory.id}] ${memory.createdAt} ${firstLine(memory.text)}${tail(memory)}`,
+      ...detail.map((line) => (line === "" ? "" : `  ${line}`)),
+    ].join("\n")
+  })
+}
+
+/**
+ * A search's answer: the titles found, or what was looked for and where. `advice` adds what a model can
+ * try next.
+ */
+export function renderSearch(
+  found: { memories: Memory[]; terms: string[]; scope: string },
+  space: string,
+  advice = false,
+): string {
+  if (found.memories.length > 0) return renderGrouped(found.memories)
+  const whole = found.scope === space
+  const none = `No memories hold any of: ${found.terms.join(", ")} (searched ${whole ? `all of ${found.scope}` : `${found.scope} and below`}).`
+  if (!advice) return none
+  return `${none} Try other words for it, in each language it may be written in.${whole ? "" : " Leave out path to search the whole space."}`
 }
 
 function tail(memory: Memory): string {

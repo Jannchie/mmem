@@ -10,4 +10,3 @@ export {
   type Memory,
   type StoreOptions,
 } from "./store.ts"
-export { bodyLines, firstLine, listed, titleOf } from "./title.ts"
