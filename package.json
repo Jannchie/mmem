@@ -1,6 +1,6 @@
 {
   "name": "@jannchie/mmem",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Memory shared by your agents: SQLite, MCP, hooks and a web UI to manage it",
   "keywords": [
     "agent",
