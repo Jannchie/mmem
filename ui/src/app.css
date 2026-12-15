@@ -1,0 +1,81 @@
+/*
+ * mmem's own classes. The interface is drawn by Roku UI (@roku-ui/vue): its tokens, classes and
+ * components. Only what the library does not have is here, written with the same tokens under names of
+ * its own. Look the library up with `npx roku docs`; check this folder with `npx roku check ui/src`.
+ */
+
+/* A row of a table that opens the detail beside the list. The library fills a row only under the pointer;
+   this one stays filled while its detail is open. */
+.open-row {
+  cursor: pointer;
+}
+
+table tbody tr.open-row--open > td {
+  background: var(--fill-active);
+}
+
+/* The head of a table that scrolls under it. */
+.sticky-head th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+/* A pane beside the list: the detail of the row that is open. Its width is set by the view. */
+.side-pane {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+}
+
+.side-pane__head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 3.25rem;
+  padding: 0 0.75rem 0 1rem;
+}
+
+.side-pane__body {
+  flex: 1;
+  min-height: 0;
+  padding: 0.25rem 1rem 2rem;
+  overflow-y: auto;
+}
+
+/* One figure of the store, on a panel. */
+.stat {
+  padding: 0.875rem 1rem;
+}
+
+.stat__label {
+  font-size: 0.75rem;
+  color: var(--text-3);
+}
+
+.stat__value {
+  margin-top: 0.125rem;
+  font-size: 1.0625rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/* Counts per day as columns: one colour, the height is the figure. */
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.25rem;
+  height: 8rem;
+}
+
+.bars__bar {
+  flex: 1;
+  min-width: 0.25rem;
+  border-radius: 2px 2px 0 0;
+  background: var(--chart-1);
+}

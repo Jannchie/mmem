@@ -1,15 +1,43 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue"
+import {
+  RButton,
+  RConfirmHost,
+  RResizeHandle,
+  RSegmented,
+  RToastHost,
+  type SegmentedOption,
+  useScheme,
+  useToast,
+  vTooltip,
+} from "@roku-ui/vue"
+import { onMounted, onUnmounted, ref, watch } from "vue"
 
 import { api, error, hasToken } from "./api"
 import MemoriesView from "./MemoriesView.vue"
 import SessionsView from "./SessionsView.vue"
 import StatsView from "./StatsView.vue"
 
-const views = ["Memories", "Sessions", "Stats"] as const
-const view = ref<(typeof views)[number]>("Memories")
+// Light and dark follow the system.
+useScheme()
+
+type View = "Memories" | "Sessions" | "Stats"
+const views: (SegmentedOption<View> & { icon: string })[] = [
+  { value: "Memories", label: "Memories", icon: "i-jannchie-brain" },
+  { value: "Sessions", label: "Sessions", icon: "i-jannchie-history" },
+  { value: "Stats", label: "Stats", icon: "i-jannchie-chart-column" },
+]
+const view = ref<View | null>("Memories")
+const sidebar = ref(248)
 const file = ref("")
 const release = ref<{ version: string; newer?: string }>()
+
+// A call that failed says so in a toast, whichever view made it.
+const toast = useToast()
+watch(error, (message) => {
+  if (message === undefined) return
+  toast.show({ message, tone: "danger", icon: "i-jannchie-alert-circle", duration: 6000 })
+  error.value = undefined
+})
 
 // Polling only moves the shared revision; views reload when it does. Hidden tabs do not poll.
 let timer: ReturnType<typeof setInterval> | undefined
@@ -42,49 +70,64 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="h-full flex flex-col bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100">
-    <header class="h-12 shrink-0 flex items-center gap-6 px-4 border-b hairline bg-white dark:bg-stone-900">
-      <span class="font-semibold tracking-tight">mmem</span>
-      <nav class="flex gap-1">
-        <button
-          v-for="name in views"
-          :key="name"
-          class="h-8 px-3 rounded-md text-sm cursor-pointer"
-          :class="
-            view === name
-              ? 'bg-stone-200 dark:bg-stone-800 font-medium'
-              : 'muted hover:bg-stone-100 dark:hover:bg-stone-800'
-          "
-          @click="view = name"
+  <div class="shell" :style="{ '--sidebar-w': `${sidebar}px` }">
+    <aside class="shell__side">
+      <div class="h-9 px-3 flex shrink-0 items-center">
+        <span class="text-[0.9375rem] font-medium">mmem</span>
+      </div>
+
+      <nav class="flex shrink-0 flex-col gap-px">
+        <RButton
+          v-for="item in views"
+          :key="item.value"
+          variant="ghost"
+          :icon="item.icon"
+          class="justify-start"
+          :aria-current="view === item.value ? 'page' : undefined"
+          @click="view = item.value"
         >
-          {{ name }}
-        </button>
+          {{ item.label }}
+        </RButton>
       </nav>
-      <span
-        v-if="release?.newer"
-        class="ml-auto text-xs rounded-md px-2 py-1 bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300"
-        :title="`This is ${release.version}`"
-      >
-        mmem {{ release.newer }} is out. Run <code class="font-mono">mmem update</code>
-      </span>
-      <span class="font-mono text-xs muted truncate" :class="{ 'ml-auto': !release?.newer }" :title="file">{{
-        file
-      }}</span>
-    </header>
 
-    <div
-      v-if="error"
-      class="px-4 py-2 text-sm bg-red-50 text-red-800 border-b border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-900 flex"
-    >
-      <span class="flex-1">{{ error }}</span>
-      <button class="cursor-pointer" @click="error = undefined">Dismiss</button>
-    </div>
+      <!-- A view puts what it adds to the sidebar here: the paths of the memories. -->
+      <div id="mmem-side" class="flex min-h-0 flex-1 flex-col" />
 
-    <main v-if="!hasToken" class="flex-1 grid place-items-center muted text-sm">
-      Open the link that <code class="font-mono mx-1">mmem ui</code> printed: it carries the access token.
+      <div class="flex shrink-0 flex-col gap-2 px-1 pb-1">
+        <div v-if="release?.newer" v-tooltip="`This is ${release.version}`" class="callout callout--warning">
+          <span class="i-jannchie-info" aria-hidden="true" />
+          <div>
+            mmem <span class="num">{{ release.newer }}</span> is out. Run
+            <code class="font-mono">mmem update</code>
+          </div>
+        </div>
+        <span v-if="file" v-tooltip="file" class="truncate px-2 font-mono text-xs text-text-3">{{
+          file
+        }}</span>
+      </div>
+    </aside>
+
+    <RResizeHandle v-model="sidebar" label="Sidebar width" :min="184" :max="480" storage-key="mmem:sidebar" />
+
+    <main class="shell__panel flex flex-col">
+      <!-- Below 768px the sidebar is gone: the views are chosen here instead. -->
+      <div class="shrink-0 px-[var(--page-pad)] pt-3 md:hidden">
+        <RSegmented v-model="view" :options="views" label="View" wide />
+      </div>
+
+      <div v-if="!hasToken" class="empty-state flex-1">
+        <span class="empty-icon"><span class="i-jannchie-key" aria-hidden="true" /></span>
+        <p class="empty-title">No access token</p>
+        <p class="empty-text">
+          Open the link that <code class="font-mono">mmem ui</code> printed: it carries the access token.
+        </p>
+      </div>
+      <MemoriesView v-else-if="view === 'Memories'" class="min-h-0 flex-1" />
+      <SessionsView v-else-if="view === 'Sessions'" class="min-h-0 flex-1" />
+      <StatsView v-else class="min-h-0 flex-1" />
     </main>
-    <MemoriesView v-else-if="view === 'Memories'" class="flex-1 min-h-0" />
-    <SessionsView v-else-if="view === 'Sessions'" class="flex-1 min-h-0" />
-    <StatsView v-else class="flex-1 min-h-0" />
   </div>
+
+  <RToastHost />
+  <RConfirmHost confirm-label="Confirm" cancel-label="Cancel" />
 </template>

@@ -8,10 +8,19 @@ importers:
 
   .:
     devDependencies:
+      '@jannchie/iconify-json':
+        specifier: ^0.22.0
+        version: 0.22.0
+      '@roku-ui/vue':
+        specifier: 1.0.0-alpha.4
+        version: 1.0.0-alpha.4(@jannchie/iconify-json@0.22.0)(unocss@66.14.0(@oxc-project/types@0.161.0)(cac@7.1.1)(rolldown@1.4.0)(srvx@1.0.10)(vite@8.4.3(@types/node@24.19.5)(jiti@2.7.0)))(vue@3.5.47(typescript@5.9.3))
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.5
       '@unocss/preset-wind4':
+        specifier: ^66.14.0
+        version: 66.14.0
+      '@unocss/reset':
         specifier: ^66.14.0
         version: 66.14.0
       '@vitejs/plugin-vue':
@@ -63,6 +72,10 @@ packages:
 
   '@iconify/utils@3.1.8':
     resolution: {integrity: sha512-+O6OVI44LJv3GEgH9SLfRiT0lII6WQtIaoUDj3/likUG8+Dc9DR6Q9UXs3d63wi7bYi+ogAlqZ/L2EhDeebHTA==}
+
+  '@jannchie/iconify-json@0.22.0':
+    resolution: {integrity: sha512-6W2ccZhCMZDblGLCZdQwVx7G18bNZEVMko2nRc55blhoIW8BKuLdbTZkRr52spCJ/5dOro++4on9r9iuGrI5ew==}
+    engines: {node: '>=18.20'}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -333,6 +346,19 @@ packages:
   '@quansync/fs@1.1.0':
     resolution: {integrity: sha512-qAPG/t3HqML1TlN7sY/pTbEjzFVAKsMjNNMGheyDosro+kT4iw2KCUoHcVdmliwWjorm4elZbgNQyU2eD97eDg==}
 
+  '@roku-ui/vue@1.0.0-alpha.4':
+    resolution: {integrity: sha512-/Ztj396xgp8UETtghnJzLK3fkrKYPTPQTT8WDbP1G4ql1RPjTu+yDdesT+dIrnjFlNyHlIOe5V5YvIXC4OsQVg==}
+    hasBin: true
+    peerDependencies:
+      '@jannchie/iconify-json': '>=0.21.0'
+      unocss: '>=66.0.0'
+      vue: ^3.5.0
+    peerDependenciesMeta:
+      '@jannchie/iconify-json':
+        optional: true
+      unocss:
+        optional: true
+
   '@rolldown/binding-android-arm-eabi@1.4.0':
     resolution: {integrity: sha512-XvouOmCwiV6erLhn4u3gtzT3RE/tXmtG+0HS4r7t1sbUmSLzK4ZUsi8/dexfb/jGEgmjdh+9vWjsOz6pjpHw0Q==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -493,6 +519,9 @@ packages:
 
   '@unocss/preset-wind@66.14.0':
     resolution: {integrity: sha512-6n35WyIYV2XaBC721rgSvrou92NBNvMp7hT7W3CBM4am5yg3C3J+LesQsZkdHpaM22jJ9bMgm/f9wXsJXSN3QQ==}
+
+  '@unocss/reset@66.14.0':
+    resolution: {integrity: sha512-Ogr2ezAx9WDOuwItivXpAuYV1feW0jTkc1VbS261RA2720A7P+Fw7UkAPCKXXPShGZVuh0hQOoH4KeT05ovntQ==}
 
   '@unocss/rollup@66.14.0':
     resolution: {integrity: sha512-JxvIKx2QqFFzEhONcpsVH4c9YHYb6l6SY4Zo6fva3mBDPBukc39z5dltOCxPcNE+cVpZPso/wzI4ammOmtM3dQ==}
@@ -1019,6 +1048,8 @@ snapshots:
       '@iconify/types': 2.0.0
       import-meta-resolve: 4.2.0
 
+  '@jannchie/iconify-json@0.22.0': {}
+
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -1159,6 +1190,13 @@ snapshots:
   '@quansync/fs@1.1.0':
     dependencies:
       quansync: 1.0.0
+
+  '@roku-ui/vue@1.0.0-alpha.4(@jannchie/iconify-json@0.22.0)(unocss@66.14.0(@oxc-project/types@0.161.0)(cac@7.1.1)(rolldown@1.4.0)(srvx@1.0.10)(vite@8.4.3(@types/node@24.19.5)(jiti@2.7.0)))(vue@3.5.47(typescript@5.9.3))':
+    dependencies:
+      vue: 3.5.47(typescript@5.9.3)
+    optionalDependencies:
+      '@jannchie/iconify-json': 0.22.0
+      unocss: 66.14.0(@oxc-project/types@0.161.0)(cac@7.1.1)(rolldown@1.4.0)(srvx@1.0.10)(vite@8.4.3(@types/node@24.19.5)(jiti@2.7.0))
 
   '@rolldown/binding-android-arm-eabi@1.4.0':
     optional: true
@@ -1327,6 +1365,8 @@ snapshots:
     dependencies:
       '@unocss/core': 66.14.0
       '@unocss/preset-wind3': 66.14.0
+
+  '@unocss/reset@66.14.0': {}
 
   '@unocss/rollup@66.14.0(rolldown@1.4.0)':
     dependencies:

@@ -1,14 +1,32 @@
 <script setup lang="ts">
-import { ref, watch } from "vue"
+import {
+  type ComboboxOption,
+  RButton,
+  RCombobox,
+  useAutosize,
+  useConfirm,
+  useToast,
+  vTooltip,
+} from "@roku-ui/vue"
+import { ref, useTemplateRef, watch } from "vue"
 
 import { ago, api, type EventKind, type MemoryDetail, rev, titleOf } from "./api"
 
-const props = defineProps<{ id: string }>()
+const props = defineProps<{
+  id: string
+  /** The paths there are, offered where the memory's path is edited. */
+  paths: ComboboxOption[]
+}>()
 const emit = defineEmits<{ close: []; open: [id: string] }>()
 
 const detail = ref<MemoryDetail>()
 const text = ref("")
 const path = ref("")
+// The text area is as tall as the memory, up to a share of the window.
+useAutosize(useTemplateRef<HTMLTextAreaElement>("area"), text)
+
+const { confirm } = useConfirm()
+const toast = useToast()
 
 async function load() {
   detail.value = await api.memory(props.id)
@@ -23,17 +41,27 @@ const dirty = () =>
 
 async function save() {
   const next = await api.supersede([props.id], path.value, text.value)
+  toast.show("Saved as a new version")
   emit("open", next.id)
 }
 async function forget() {
   await api.forget([props.id])
+  toast.show("Forgotten")
 }
 async function restore() {
   await api.restore(props.id)
+  toast.show("Restored")
 }
 async function purge() {
-  if (!confirm("Delete this memory for good? Its text and history cannot be recovered.")) return
+  const sure = await confirm({
+    title: "Delete this memory for good?",
+    message: "Its text and history cannot be recovered.",
+    confirmLabel: "Delete",
+    danger: true,
+  })
+  if (!sure) return
   await api.purge([props.id])
+  toast.show("Deleted")
   emit("close")
 }
 
@@ -50,46 +78,51 @@ const KIND: Record<EventKind, string> = {
 </script>
 
 <template>
-  <aside class="flex flex-col bg-white dark:bg-stone-900 min-h-0">
-    <div class="flex items-center h-11 px-4 border-b hairline">
-      <span class="font-mono text-sm">{{ id }}</span>
-      <span
-        v-if="detail?.memory.endedAt"
-        class="ml-2 text-xs px-1.5 py-0.5 rounded bg-stone-200 dark:bg-stone-800"
-      >
+  <aside class="side-pane">
+    <div class="side-pane__head">
+      <span class="font-mono">{{ id }}</span>
+      <RButton :copy="id" label="Copy id" copied-label="Copied" size="sm" />
+      <span v-if="detail?.memory.endedAt" class="chip chip--sm num ml-1">
         ended {{ detail.memory.endedAt }}
       </span>
-      <button class="ml-auto muted cursor-pointer" @click="emit('close')">Close</button>
+      <RButton class="ml-auto" icon="ri ri-x" label="Close" @click="emit('close')" />
     </div>
 
-    <div v-if="detail" class="flex-1 overflow-y-auto p-4 flex flex-col gap-5 text-sm">
+    <div v-if="detail" class="side-pane__body flex flex-col gap-6">
       <form class="flex flex-col gap-2" @submit.prevent="save">
         <textarea
+          ref="area"
           v-model="text"
-          :rows="Math.min(24, Math.max(4, text.split('\n').length + 1))"
-          class="field h-auto py-2 leading-relaxed"
+          rows="4"
+          class="input max-h-[60vh] leading-relaxed"
+          aria-label="Text"
           :disabled="!!detail.memory.endedAt"
         />
-        <input v-model="path" class="field font-mono text-xs" :disabled="!!detail.memory.endedAt" />
-        <div class="flex gap-2">
+        <RCombobox
+          v-model="path"
+          :options="paths"
+          label="Path"
+          class="font-mono"
+          spellcheck="false"
+          :disabled="!!detail.memory.endedAt"
+        />
+        <div class="mt-1 flex flex-wrap gap-2">
           <template v-if="!detail.memory.endedAt">
-            <button class="btn-primary" :disabled="!dirty()">Save as new version</button>
-            <button type="button" class="btn" @click="forget">Forget</button>
+            <RButton variant="primary" type="submit" :disabled="!dirty()">Save as new version</RButton>
+            <RButton @click="forget">Forget</RButton>
           </template>
-          <button v-else type="button" class="btn" @click="restore">Restore</button>
-          <button type="button" class="btn-danger ml-auto" @click="purge">Delete</button>
+          <RButton v-else @click="restore">Restore</RButton>
+          <RButton variant="danger" class="ml-auto" @click="purge">Delete</RButton>
         </div>
       </form>
 
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
-        <dt class="muted">Written</dt>
-        <dd class="m-0 tabular-nums">
-          {{ detail.memory.createdAt }} by {{ detail.memory.source ?? "unknown" }}
-        </dd>
-        <dt class="muted">Shown</dt>
-        <dd class="m-0 tabular-nums">{{ detail.memory.shownCount }} times</dd>
-        <dt class="muted">Recalled</dt>
-        <dd class="m-0 tabular-nums">
+        <dt class="text-text-3">Written</dt>
+        <dd class="num">{{ detail.memory.createdAt }} by {{ detail.memory.source ?? "unknown" }}</dd>
+        <dt class="text-text-3">Shown</dt>
+        <dd class="num">{{ detail.memory.shownCount }} times</dd>
+        <dt class="text-text-3">Recalled</dt>
+        <dd class="num">
           {{ detail.memory.recallCount }} times<template v-if="detail.memory.lastRecalledAt"
             >, last {{ ago(detail.memory.lastRecalledAt) }}</template
           >
@@ -97,41 +130,49 @@ const KIND: Record<EventKind, string> = {
       </dl>
 
       <section v-if="detail.replaces.length > 0 || detail.replacedBy || detail.memory.endedBy === 'forget'">
-        <h3 class="text-xs muted font-normal mb-1.5 mt-0">History</h3>
-        <button
-          v-if="detail.replacedBy"
-          class="w-full text-left p-2 rounded-md border hairline mb-1.5 cursor-pointer hover:bg-stone-50 dark:hover:bg-stone-800"
-          @click="emit('open', detail.replacedBy.id)"
-        >
-          <div class="text-xs muted">
-            Replaced by <span class="font-mono">{{ detail.replacedBy.id }}</span>
-          </div>
-          <div>{{ titleOf(detail.replacedBy.text) }}</div>
-        </button>
-        <div v-else-if="detail.memory.endedBy === 'forget'" class="text-xs muted mb-1.5">
+        <h3 class="group-label mb-1.5">History</h3>
+        <p v-if="!detail.replacedBy && detail.memory.endedBy === 'forget'" class="mb-1.5 text-text-3">
           Forgotten, not replaced.
+        </p>
+        <div class="list">
+          <button
+            v-if="detail.replacedBy"
+            type="button"
+            class="list-row"
+            @click="emit('open', detail.replacedBy.id)"
+          >
+            <span class="list-row__main">
+              <span class="list-row__sub">
+                Replaced by <span class="font-mono">{{ detail.replacedBy.id }}</span>
+              </span>
+              <span class="list-row__title">{{ titleOf(detail.replacedBy.text) }}</span>
+            </span>
+          </button>
+          <button
+            v-for="old in detail.replaces"
+            :key="old.id"
+            type="button"
+            class="list-row"
+            @click="emit('open', old.id)"
+          >
+            <span class="list-row__main">
+              <span class="list-row__sub num">
+                Replaces <span class="font-mono">{{ old.id }}</span> · {{ old.createdAt }}
+              </span>
+              <span class="list-row__title line-through">{{ titleOf(old.text) }}</span>
+            </span>
+          </button>
         </div>
-        <button
-          v-for="old in detail.replaces"
-          :key="old.id"
-          class="w-full text-left p-2 rounded-md border hairline mb-1.5 cursor-pointer hover:bg-stone-50 dark:hover:bg-stone-800"
-          @click="emit('open', old.id)"
-        >
-          <div class="text-xs muted">
-            Replaces <span class="font-mono">{{ old.id }}</span> · {{ old.createdAt }}
-          </div>
-          <div class="line-through muted">{{ titleOf(old.text) }}</div>
-        </button>
       </section>
 
       <section>
-        <h3 class="text-xs muted font-normal mb-1.5 mt-0">Seen by sessions</h3>
-        <p v-if="detail.events.length === 0" class="muted m-0">No session has seen it yet.</p>
-        <ol class="list-none m-0 p-0 flex flex-col gap-1">
+        <h3 class="group-label mb-1.5">Seen by sessions</h3>
+        <p v-if="detail.events.length === 0" class="text-text-3">No session has seen it yet.</p>
+        <ol class="flex flex-col gap-1">
           <li v-for="(event, index) in detail.events" :key="index" class="flex gap-2">
-            <span class="w-20 shrink-0 muted tabular-nums">{{ ago(event.at) }}</span>
-            <span class="flex-1">{{ KIND[event.kind] }}</span>
-            <span class="font-mono text-xs muted truncate max-w-28" :title="event.session">{{
+            <span class="num w-20 shrink-0 text-text-3">{{ ago(event.at) }}</span>
+            <span class="flex-1 text-text-2">{{ KIND[event.kind] }}</span>
+            <span v-tooltip="event.session" class="max-w-28 truncate font-mono text-xs text-text-3">{{
               event.session.slice(0, 8)
             }}</span>
           </li>

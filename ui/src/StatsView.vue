@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vTooltip } from "@roku-ui/vue"
 import { computed, ref, watch } from "vue"
 
 import { api, rev, type Stats, titleOf } from "./api"
@@ -17,56 +18,72 @@ const tiles = computed(() => [
 </script>
 
 <template>
-  <div class="overflow-y-auto p-6">
-    <div v-if="stats" class="max-w-4xl flex flex-col gap-8">
-      <div class="grid grid-cols-4 gap-3">
-        <div
-          v-for="[label, value] in tiles"
-          :key="label"
-          class="rounded-lg border hairline bg-white dark:bg-stone-900 p-4"
-        >
-          <div class="text-xs muted">{{ label }}</div>
-          <div class="text-2xl font-semibold tabular-nums mt-1">{{ value }}</div>
+  <div class="overflow-y-auto">
+    <div class="page">
+      <header class="page-header">
+        <div class="page-header__title">
+          <h1 class="page-title">Stats</h1>
         </div>
-      </div>
+      </header>
 
-      <section>
-        <h3 class="text-sm font-medium mt-0 mb-3">Written per day</h3>
-        <div v-if="days.length > 0" class="flex items-end gap-1 h-32">
-          <div
-            v-for="day in days"
-            :key="day.day"
-            class="flex-1 min-w-1 bg-stone-400 dark:bg-stone-600 rounded-t-sm"
-            :style="{ height: `${(day.written / peak) * 100}%` }"
-            :title="`${day.day}: ${day.written}`"
-          />
-        </div>
-        <div v-if="days.length > 0" class="flex justify-between text-xs muted tabular-nums mt-1">
-          <span>{{ days[0]?.day }}</span>
-          <span>{{ days.at(-1)?.day }}</span>
-        </div>
-      </section>
-
-      <div class="grid grid-cols-2 gap-8">
-        <section>
-          <h3 class="text-sm font-medium mt-0 mb-3">Written by</h3>
-          <div v-for="row in stats.sources" :key="row.source" class="flex text-sm py-1 border-b hairline">
-            <span class="flex-1">{{ row.source }}</span>
-            <span class="tabular-nums">{{ row.n }}</span>
+      <div v-if="stats" class="page-body max-w-4xl">
+        <section class="section grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div v-for="[label, value] in tiles" :key="label" class="panel stat">
+            <div class="stat__label">{{ label }}</div>
+            <div class="stat__value">{{ value }}</div>
           </div>
         </section>
-        <section>
-          <h3 class="text-sm font-medium mt-0 mb-3">Most recalled</h3>
-          <p v-if="stats.mostRecalled.length === 0" class="text-sm muted m-0">Nothing recalled yet.</p>
-          <div
-            v-for="row in stats.mostRecalled"
-            :key="row.id"
-            class="flex gap-3 text-sm py-1 border-b hairline"
-          >
-            <span class="flex-1 min-w-0 truncate" :title="row.text">{{ titleOf(row.text) }}</span>
-            <span class="tabular-nums">{{ row.recallCount }}</span>
+
+        <section class="section">
+          <div class="section-head">
+            <h2 class="section-title">Written per day</h2>
           </div>
+          <template v-if="days.length > 0">
+            <div class="bars">
+              <div
+                v-for="day in days"
+                :key="day.day"
+                v-tooltip="`${day.day}: ${day.written}`"
+                class="bars__bar"
+                :style="{ height: `${(day.written / peak) * 100}%` }"
+              />
+            </div>
+            <div class="num mt-1 flex justify-between text-xs text-text-3">
+              <span>{{ days[0]?.day }}</span>
+              <span>{{ days.at(-1)?.day }}</span>
+            </div>
+          </template>
         </section>
+
+        <div class="section grid gap-8 md:grid-cols-2">
+          <section class="min-w-0">
+            <div class="section-head">
+              <h2 class="section-title">Written by</h2>
+            </div>
+            <table class="table">
+              <tbody>
+                <tr v-for="row in stats.sources" :key="row.source">
+                  <td>{{ row.source }}</td>
+                  <td class="table__num">{{ row.n }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+          <section class="min-w-0">
+            <div class="section-head">
+              <h2 class="section-title">Most recalled</h2>
+            </div>
+            <p v-if="stats.mostRecalled.length === 0" class="text-text-3">Nothing recalled yet.</p>
+            <table v-else class="table table-fixed">
+              <tbody>
+                <tr v-for="row in stats.mostRecalled" :key="row.id">
+                  <td v-tooltip="row.text" class="truncate">{{ titleOf(row.text) }}</td>
+                  <td class="table__num w-16">{{ row.recallCount }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+        </div>
       </div>
     </div>
   </div>
