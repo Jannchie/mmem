@@ -138,6 +138,8 @@ async function load() {
 
 let pending: ReturnType<typeof setTimeout> | undefined
 watch([root, showEnded, unused], () => void load())
+// A press selects a row, so one left selected elsewhere would be acted on unseen.
+watch(root, () => (selectedKeys.value = []))
 watch(search, () => {
   clearTimeout(pending)
   pending = setTimeout(load, 200)
@@ -308,7 +310,7 @@ async function purge(ids: string[]) {
   toast.show(`Deleted ${counted(ids.length)}`)
 }
 
-/** What an action on a memory acts on: the ticked memories when it is one of them, else that one. */
+/** What an action on a memory acts on: the selected memories when it is one of them, else that one. */
 const actedOn = (id: string) => (selected.value.includes(id) ? selected.value : [id])
 
 function menuItems(node: MemoryNode): MenuItem[] {
@@ -438,15 +440,16 @@ function onActivate(node: MemoryNode) {
 
 const VIM: Record<string, string> = { j: "ArrowDown", k: "ArrowUp", h: "ArrowLeft", l: "ArrowRight" }
 
-/** Letters on a row, or in a cell of it. The table itself takes the arrows, Enter, Space and `*`. */
+/** Letters on a row, or in a cell of it. The table itself takes the arrows, Enter, Space, `*` and Ctrl+A. */
 function onTreeKey(event: KeyboardEvent) {
   const at = event.target as HTMLElement
   if (at.closest(".table__row") === null || event.ctrlKey || event.metaKey || event.altKey) return
   const key = current.value
   const node = key === undefined ? undefined : byKey.value.get(key)
-  const vim = VIM[event.key]
+  // With Shift, J and K select on the way, as the arrows do.
+  const vim = VIM[/^[JK]$/.test(event.key) ? event.key.toLowerCase() : event.key]
   if (vim !== undefined) {
-    at.dispatchEvent(new KeyboardEvent("keydown", { key: vim, bubbles: true }))
+    at.dispatchEvent(new KeyboardEvent("keydown", { key: vim, shiftKey: event.shiftKey, bubbles: true }))
   } else if (event.key === "n") void startAdding()
   else if (event.key === "p") void showPreview()
   else if (event.key === "z" && node?.children) zoom(node.path)
@@ -458,6 +461,18 @@ function onTreeKey(event: KeyboardEvent) {
   else if (event.key === "o" && node?.memory) openMemory(node.memory.id)
   else return
   event.preventDefault()
+}
+
+/**
+ * The table takes Esc to clear the selection. A press on a row selects it, so with the detail open that
+ * would cost a second Esc to close it; only a selection of several is cleared first.
+ */
+function onTreeEscape(event: KeyboardEvent) {
+  if ((event.target as HTMLElement).closest(".table__row") === null) return
+  if (open.value === undefined || selected.value.length > 1) return
+  closeDetail()
+  event.preventDefault()
+  event.stopPropagation()
 }
 
 /** Keys anywhere on the page: `/` to search, `?` for the list of keys, Esc to close the detail. */
@@ -486,8 +501,17 @@ const shortcuts = [
       { name: "Open the paths beside this one", keys: ["*"] },
       { name: "First or last row", keys: ["Home", "End"] },
       { name: "Open a memory, or a path", keys: ["Enter"] },
-      { name: "Tick a memory, or every memory in a path", keys: ["Space"] },
       { name: "Actions on the row", keys: ["Shift", "F10"] },
+    ],
+  },
+  {
+    title: "Selection",
+    rows: [
+      { name: "Add or leave out a memory, or all in a path", keys: ["Space"] },
+      { name: "Select on the way", keys: ["Shift", "↑"], alt: ["Shift", "↓"] },
+      { name: "Select to the first or last row", keys: ["Shift", "Home"], alt: ["Shift", "End"] },
+      { name: "Select every memory shown", keys: ["Ctrl", "A"] },
+      { name: "Clear", keys: ["Esc"] },
     ],
   },
   {
@@ -539,27 +563,32 @@ onUnmounted(() => {
 
 <template>
   <div class="flex">
-    <section class="page h-full min-w-0 flex-1">
+    <section class="page relative h-full min-w-0 flex-1">
       <div class="page-top">
         <header class="page-header">
           <div class="page-header__title min-w-0">
-            <h1 class="page-title">
-              <button v-if="root !== ''" type="button" class="crumb" @click="zoom('')">Memories</button>
-              <template v-else>Memories</template>
-            </h1>
-            <nav v-if="crumbs.length > 0" class="flex min-w-0 items-center" aria-label="Root">
-              <template v-for="(crumb, i) in crumbs" :key="crumb.path">
-                <span class="crumb-sep" aria-hidden="true">/</span>
-                <button
-                  v-if="i < crumbs.length - 1"
-                  type="button"
-                  class="crumb truncate"
-                  @click="zoom(crumb.path)"
-                >
-                  {{ crumb.name }}
-                </button>
-                <span v-else class="truncate text-text" aria-current="page">{{ crumb.name }}</span>
-              </template>
+            <nav class="breadcrumb" aria-label="Root">
+              <ol>
+                <li>
+                  <h1 class="page-title">
+                    <button v-if="root !== ''" type="button" class="breadcrumb__item" @click="zoom('')">
+                      Memories
+                    </button>
+                    <span v-else class="breadcrumb__item" aria-current="page">Memories</span>
+                  </h1>
+                </li>
+                <li v-for="(crumb, i) in crumbs" :key="crumb.path">
+                  <button
+                    v-if="i < crumbs.length - 1"
+                    type="button"
+                    class="breadcrumb__item"
+                    @click="zoom(crumb.path)"
+                  >
+                    {{ crumb.name }}
+                  </button>
+                  <span v-else class="breadcrumb__item" aria-current="page">{{ crumb.name }}</span>
+                </li>
+              </ol>
             </nav>
             <span class="page-header__meta num">{{ liveCount }}</span>
           </div>
@@ -612,20 +641,9 @@ onUnmounted(() => {
             />
           </div>
         </div>
-
-        <div v-if="selected.length > 0" class="shrink-0 px-[var(--page-pad)] pb-3">
-          <div class="panel flex flex-wrap items-center gap-2 py-2 pl-4 pr-2">
-            <span class="num mr-2">{{ selected.length }} selected</span>
-            <RButton size="sm" @click="startBulk('move')">Move</RButton>
-            <RButton size="sm" :disabled="selected.length < 2" @click="startBulk('merge')">Merge</RButton>
-            <RButton size="sm" @click="forget(selected)">Forget</RButton>
-            <RButton size="sm" variant="danger" @click="purge(selected)">Delete</RButton>
-            <RButton size="sm" variant="ghost" class="ml-auto" @click="selectedKeys = []">Clear</RButton>
-          </div>
-        </div>
       </div>
 
-      <div class="page-body min-h-0 overflow-y-auto pt-0">
+      <div class="page-body min-h-0 scroll-pb-20 overflow-y-auto pb-20 pt-0">
         <RTable
           ref="tree"
           v-model:sort="sort"
@@ -642,6 +660,7 @@ onUnmounted(() => {
           @activate="onActivate"
           @menu="onMenu"
           @keydown="onTreeKey"
+          @keydown.esc.capture="onTreeEscape"
         >
           <template #cell-name="{ row }">
             <span :class="!row.memory && 'font-medium'">{{ row.label }}</span>
@@ -695,6 +714,26 @@ onUnmounted(() => {
 
         <div v-if="nodes.length === 0 && adding === undefined" class="empty-state">
           <p class="empty-title">No memories</p>
+        </div>
+      </div>
+
+      <!-- Over the foot of the table, so the rows stay where they are while they are selected. One memory
+           alone has its menu and keys. -->
+      <div
+        v-if="selected.length > 1"
+        class="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center px-[var(--page-pad)]"
+      >
+        <div
+          class="popover pointer-events-auto flex flex-wrap items-center gap-2 py-2 pl-4 pr-2"
+          role="group"
+          aria-label="Selected memories"
+        >
+          <span class="num mr-2">{{ selected.length }} selected</span>
+          <RButton size="sm" @click="startBulk('move')">Move</RButton>
+          <RButton size="sm" @click="startBulk('merge')">Merge</RButton>
+          <RButton size="sm" @click="forget(selected)">Forget</RButton>
+          <RButton size="sm" variant="danger" @click="purge(selected)">Delete</RButton>
+          <RButton size="sm" variant="ghost" @click="selectedKeys = []">Clear</RButton>
         </div>
       </div>
     </section>

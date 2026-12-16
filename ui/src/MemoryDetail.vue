@@ -151,27 +151,24 @@ const KIND: Record<EventKind, string> = {
       <RButton variant="ghost" size="sm" icon="ri ri-x" label="Close" @click="emit('close')" />
     </div>
 
-    <nav
-      v-if="detail"
-      class="flex shrink-0 flex-wrap items-center gap-y-1 px-4 pb-2 text-[0.8125rem]"
-      aria-label="Path"
-    >
-      <template v-for="(crumb, i) in crumbs" :key="crumb.path">
-        <span v-if="i > 0" class="crumb-sep" aria-hidden="true">/</span>
-        <button
-          v-tooltip="'Show in the tree'"
-          type="button"
-          class="crumb"
-          @click="emit('reveal', 'f:' + crumb.path)"
-          @dblclick="emit('zoom', crumb.path)"
-        >
-          {{ crumb.name }}
-        </button>
-      </template>
-      <span v-if="detail.memory.endedAt" class="chip chip--sm num ml-2"
-        >ended {{ detail.memory.endedAt }}</span
-      >
-    </nav>
+    <div v-if="detail" class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-2">
+      <nav class="breadcrumb breadcrumb--sm breadcrumb--wrap" aria-label="Path">
+        <ol>
+          <li v-for="crumb in crumbs" :key="crumb.path">
+            <button
+              v-tooltip="'Show in the tree'"
+              type="button"
+              class="breadcrumb__item"
+              @click="emit('reveal', 'f:' + crumb.path)"
+              @dblclick="emit('zoom', crumb.path)"
+            >
+              {{ crumb.name }}
+            </button>
+          </li>
+        </ol>
+      </nav>
+      <span v-if="detail.memory.endedAt" class="chip chip--sm num">ended {{ detail.memory.endedAt }}</span>
+    </div>
 
     <div v-if="detail" class="side-pane__body flex flex-col gap-6">
       <form class="flex flex-col gap-2" @submit.prevent="save">
