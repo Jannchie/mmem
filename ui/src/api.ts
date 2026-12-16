@@ -10,12 +10,14 @@ export type SessionRow = ReturnType<Store["sessions"]>[number]
 export type SessionEvent = ReturnType<Store["sessionEvents"]>[number]
 export type Stats = ReturnType<Store["stats"]>
 
-const token =
-  new URLSearchParams(location.hash.slice(1)).get("token") ?? sessionStorage.getItem("mmem-token") ?? ""
-if (token !== "") {
-  sessionStorage.setItem("mmem-token", token)
+// The link brings the token; it is kept for the tab and taken out of the address. Without one the address
+// is left alone: it says which path and memory to show, also after a reload.
+const given = new URLSearchParams(location.hash.slice(1)).get("token")
+if (given) {
+  sessionStorage.setItem("mmem-token", given)
   history.replaceState(null, "", location.pathname)
 }
+const token = given || (sessionStorage.getItem("mmem-token") ?? "")
 export const hasToken = token !== ""
 
 export const error = ref<string>()
