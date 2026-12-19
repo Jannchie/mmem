@@ -1,13 +1,41 @@
 <script setup lang="ts">
-import { hasOpenLayer, RButton, RResizeHandle } from "@roku-ui/vue"
-import { onMounted, onUnmounted, ref, watch } from "vue"
+import {
+  RButton,
+  RDialog,
+  RResizeHandle,
+  RTable,
+  type TableColumn,
+  type TableRow,
+  useHotkey,
+  useMediaQuery,
+  useSidebar,
+} from "@roku-ui/vue"
+import { computed, ref, watch } from "vue"
 
-import { ago, api, type EventKind, rev, type SessionEvent, type SessionRow, titleOf } from "./api"
+import { ago, api, rev, type SessionEvent, type SessionRow } from "./api"
+import SessionEvents from "./SessionEvents.vue"
 
 const sessions = ref<SessionRow[]>([])
+/** The open session. */
 const open = ref<string>()
+/**
+ * The table's current row. Not the open session itself: closing the drawer gives the row its focus back,
+ * which makes it current again, and that must not open it again.
+ */
+const current = ref<string>()
+// With the detail open, it follows the arrow keys.
+watch(current, (key) => {
+  if (open.value !== undefined && key !== undefined) open.value = key
+})
+/** A press on a row opens it; the table has made it current by then. */
+function onPress(event: MouseEvent) {
+  if ((event.target as Element).closest(".table__row") !== null) open.value = current.value
+}
 const events = ref<SessionEvent[]>([])
 const detailWidth = ref(460)
+const sidebar = useSidebar()
+// Nothing fits beside the table on a phone: the detail is a drawer over it.
+const narrow = useMediaQuery("(max-width: 767px)")
 
 async function load() {
   sessions.value = await api.sessions()
@@ -16,22 +44,26 @@ async function load() {
 watch(rev, () => void load(), { immediate: true })
 watch(open, () => void load())
 
-function onKey(event: KeyboardEvent) {
-  if (event.key === "Escape" && !hasOpenLayer()) open.value = undefined
-}
-onMounted(() => window.addEventListener("keydown", onKey))
-onUnmounted(() => window.removeEventListener("keydown", onKey))
+useHotkey("escape", () => (open.value = undefined), { when: () => open.value !== undefined })
 
-const KIND: Record<EventKind, string> = {
-  shown: "shown",
-  recalled: "recalled",
-  opened: "opened",
-  similar: "similar",
-  notified: "update",
-  written: "wrote",
-  replaced: "replaced",
-  forgotten: "forgot",
-}
+type Row = TableRow & SessionRow & { seen: string }
+const rows = computed<Row[]>(() =>
+  sessions.value.map((session) => ({
+    ...session,
+    key: session.id,
+    label: session.id,
+    seen: ago(session.seenAt),
+  })),
+)
+const columns: TableColumn[] = [
+  { key: "name", title: "Session" },
+  { key: "seen", title: "Last seen", width: "8rem", hideBelow: "sm" },
+  { key: "shown", title: "Shown", width: "5.5rem", numeric: true },
+  { key: "recalled", title: "Recalled", width: "5.5rem", numeric: true },
+  { key: "written", title: "Wrote", width: "5.5rem", numeric: true, hideBelow: "md" },
+  { key: "ended", title: "Ended", width: "5.5rem", numeric: true, hideBelow: "md" },
+  { key: "notified", title: "Updates", width: "5.5rem", numeric: true, hideBelow: "lg" },
+]
 </script>
 
 <template>
@@ -39,81 +71,70 @@ const KIND: Record<EventKind, string> = {
     <section class="page h-full min-w-0 flex-1">
       <header class="page-header">
         <div class="page-header__title">
+          <RButton class="shell__menu" icon="i-jannchie-menu" label="Menu" size="sm" @click="sidebar.show" />
           <h1 class="page-title">Sessions</h1>
-          <span class="page-header__meta">{{ sessions.length }}</span>
+          <span class="page-header__meta num">{{ sessions.length }}</span>
         </div>
       </header>
 
       <div class="page-body min-h-0 overflow-y-auto pt-0">
-        <table class="table sticky-head">
-          <thead>
-            <tr>
-              <th>Session</th>
-              <th>Last seen</th>
-              <th class="table__num">Shown</th>
-              <th class="table__num">Recalled</th>
-              <th class="table__num">Wrote</th>
-              <th class="table__num">Ended</th>
-              <th class="table__num">Updates</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="session in sessions"
-              :key="session.id"
-              class="open-row"
-              :class="open === session.id && 'open-row--open'"
-              @click="open = session.id"
-            >
-              <td>
-                <button type="button" class="text-left font-mono text-xs" @click.stop="open = session.id">
-                  {{ session.id }}
-                </button>
-              </td>
-              <td class="num whitespace-nowrap text-text-3">{{ ago(session.seenAt) }}</td>
-              <td class="table__num">{{ session.shown }}</td>
-              <td class="table__num">{{ session.recalled }}</td>
-              <td class="table__num">{{ session.written }}</td>
-              <td class="table__num">{{ session.ended }}</td>
-              <td class="table__num">{{ session.notified }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <RTable
+          v-model:current="current"
+          :columns="columns"
+          :rows="rows"
+          label="Sessions"
+          sticky
+          @activate="open = $event.key"
+          @click="onPress"
+        >
+          <template #cell-name="{ row }">
+            <span class="font-mono text-xs">{{ row.label }}</span>
+          </template>
+          <template #cell-seen="{ row }">
+            <span class="num text-text-3">{{ row.seen }}</span>
+          </template>
+        </RTable>
         <div v-if="sessions.length === 0" class="empty-state">
+          <span class="empty-icon"><span class="i-jannchie-history" aria-hidden="true" /></span>
           <p class="empty-title">No sessions yet</p>
         </div>
       </div>
     </section>
 
-    <template v-if="open">
+    <template v-if="open && !narrow">
       <RResizeHandle
         v-model="detailWidth"
         label="Detail width"
         side="end"
         :min="320"
         :max="720"
+        :default-width="460"
+        :snap="16"
         storage-key="mmem:session"
       />
-      <aside class="side-pane" :style="{ width: `${detailWidth}px` }">
+      <aside class="side-pane" :style="{ width: `${detailWidth}px` }" :aria-label="open">
         <div class="side-pane__head">
-          <span class="truncate font-mono text-xs">{{ open }}</span>
+          <h2 class="side-pane__title font-mono text-xs">{{ open }}</h2>
           <RButton :copy="open" label="Copy id" copied-label="Copied" size="sm" />
-          <RButton class="ml-auto" icon="ri ri-x" label="Close" @click="open = undefined" />
+          <RButton icon="ri ri-x" label="Close" @click="open = undefined" />
         </div>
-        <ol class="side-pane__body flex flex-col gap-2">
-          <li v-for="(event, index) in events" :key="index" class="flex gap-3">
-            <span class="w-16 shrink-0 text-text-3">{{ KIND[event.kind] }}</span>
-            <div class="min-w-0">
-              <div class="wrap-anywhere" :class="event.endedAt && 'text-text-3 line-through'">
-                {{ event.text == null ? "(deleted)" : titleOf(event.text) }}
-              </div>
-              <div class="wrap-anywhere font-mono text-xs text-text-3">
-                {{ event.memoryId }} · {{ event.path }}
-              </div>
-            </div>
-          </li>
-        </ol>
+        <div class="side-pane__body">
+          <SessionEvents :events="events" />
+        </div>
       </aside>
     </template>
+
+    <RDialog
+      :open="open !== undefined && narrow"
+      :title="open ?? ''"
+      placement="right"
+      close-label="Close"
+      @update:open="(next) => !next && (open = undefined)"
+    >
+      <template #header>
+        <RButton v-if="open" :copy="open" label="Copy id" copied-label="Copied" size="sm" />
+      </template>
+      <SessionEvents :events="events" />
+    </RDialog>
   </div>
 </template>

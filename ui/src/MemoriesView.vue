@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import {
   type ComboboxOption,
-  hasOpenLayer,
   type MenuItem,
   RButton,
   RCombobox,
   RDialog,
   RResizeHandle,
-  RSwitch,
   RTable,
   type TableColumn,
   type TableSort,
   useConfirm,
+  useHotkey,
+  useMediaQuery,
   useMenu,
+  useSidebar,
   useToast,
   vTooltip,
 } from "@roku-ui/vue"
@@ -77,6 +78,9 @@ const draftRef = useTemplateRef<HTMLInputElement>("draft")
 const { confirm } = useConfirm()
 const toast = useToast()
 const { openFromEvent, openFromAnchor } = useMenu()
+const sidebar = useSidebar()
+// Nothing fits beside the tree on a phone: the detail is a drawer over it.
+const narrow = useMediaQuery("(max-width: 767px)")
 const counted = (n: number) => `${n} ${n === 1 ? "memory" : "memories"}`
 
 // ---- the tree -----------------------------------------------------------------------------------
@@ -475,21 +479,21 @@ function onTreeEscape(event: KeyboardEvent) {
   event.stopPropagation()
 }
 
-/** Keys anywhere on the page: `/` to search, `?` for the list of keys, Esc to close the detail. */
-function onKey(event: KeyboardEvent) {
-  if (hasOpenLayer()) return
-  const typing = (event.target as HTMLElement).closest("input, textarea, [contenteditable]")
-  if (event.key === "Escape") {
-    if (typing === searchRef.value && search.value !== "") search.value = ""
-    else if (typing !== null && adding.value !== undefined) stopAdding()
-    else if (open.value !== undefined) closeDetail()
-    else return
-  } else if (typing !== null || event.ctrlKey || event.metaKey || event.altKey) return
-  else if (event.key === "/") searchRef.value?.focus()
-  else if (event.key === "?") keysOpen.value = true
-  else return
-  event.preventDefault()
-}
+// Keys anywhere on the page: `/` to search, `?` for the list of keys, Esc to close what is open.
+useHotkey("/", () => searchRef.value?.focus())
+useHotkey("?", () => (keysOpen.value = true))
+useHotkey(
+  "escape",
+  (event) => {
+    if (event.target === searchRef.value && search.value !== "") search.value = ""
+    else if (adding.value !== undefined && (event.target as HTMLElement).closest("form")) stopAdding()
+    else closeDetail()
+  },
+  {
+    inFields: true,
+    when: () => open.value !== undefined || search.value !== "" || adding.value !== undefined,
+  },
+)
 
 const shortcuts = [
   {
@@ -544,7 +548,6 @@ const shortcuts = [
 onMounted(() => {
   fromAddress()
   history.replaceState({ mmem: 0 }, "", address())
-  window.addEventListener("keydown", onKey)
   window.addEventListener("popstate", onPopState)
   if (open.value !== undefined) {
     const id = open.value
@@ -556,7 +559,6 @@ onMounted(() => {
   }
 })
 onUnmounted(() => {
-  window.removeEventListener("keydown", onKey)
   window.removeEventListener("popstate", onPopState)
 })
 </script>
@@ -567,6 +569,13 @@ onUnmounted(() => {
       <div class="page-top">
         <header class="page-header">
           <div class="page-header__title min-w-0">
+            <RButton
+              class="shell__menu"
+              icon="i-jannchie-menu"
+              label="Menu"
+              size="sm"
+              @click="sidebar.show"
+            />
             <nav class="breadcrumb" aria-label="Root">
               <ol>
                 <li>
@@ -611,14 +620,14 @@ onUnmounted(() => {
               aria-label="Search"
             />
           </label>
-          <label class="flex cursor-pointer items-center gap-2 pl-1 text-text-2">
-            <RSwitch v-model="showEnded" />
-            Ended
-          </label>
-          <label class="flex cursor-pointer items-center gap-2 pl-1 text-text-2">
-            <RSwitch v-model="unused" />
-            Never recalled
-          </label>
+          <div class="flex flex-wrap gap-2" role="group" aria-label="Show">
+            <button type="button" class="chip" :aria-pressed="showEnded" @click="showEnded = !showEnded">
+              Ended
+            </button>
+            <button type="button" class="chip" :aria-pressed="unused" @click="unused = !unused">
+              Never recalled
+            </button>
+          </div>
           <div class="ml-auto flex gap-1">
             <RButton
               variant="ghost"
@@ -713,6 +722,7 @@ onUnmounted(() => {
         </RTable>
 
         <div v-if="nodes.length === 0 && adding === undefined" class="empty-state">
+          <span class="empty-icon"><span class="i-jannchie-brain" aria-hidden="true" /></span>
           <p class="empty-title">No memories</p>
         </div>
       </div>
@@ -740,11 +750,14 @@ onUnmounted(() => {
 
     <template v-if="open">
       <RResizeHandle
+        v-if="!narrow"
         v-model="detailWidth"
         label="Detail width"
         side="end"
         :min="320"
         :max="720"
+        :default-width="440"
+        :snap="16"
         storage-key="mmem:detail"
       />
       <MemoryDetail
@@ -754,7 +767,8 @@ onUnmounted(() => {
         :has-next="neighbour(1) !== undefined"
         :can-back="depth > 0"
         :can-forward="depth < furthest"
-        :style="{ width: `${detailWidth}px` }"
+        :narrow="narrow"
+        :style="narrow ? undefined : { width: `${detailWidth}px` }"
         @close="closeDetail"
         @open="openMemory($event)"
         @step="stepTo"

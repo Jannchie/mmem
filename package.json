@@ -45,7 +45,7 @@
   },
   "devDependencies": {
     "@jannchie/iconify-json": "^0.22.0",
-    "@roku-ui/vue": "1.0.0-alpha.11",
+    "@roku-ui/vue": "1.0.0-alpha.14",
     "@types/node": "^24.0.0",
     "@unocss/preset-wind4": "^66.14.0",
     "@vitejs/plugin-vue": "^6.1.1",

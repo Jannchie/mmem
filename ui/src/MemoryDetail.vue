@@ -3,6 +3,7 @@ import {
   type ComboboxOption,
   RButton,
   RCombobox,
+  RDialog,
   useAutosize,
   useConfirm,
   useToast,
@@ -22,6 +23,8 @@ const props = defineProps<{
   /** Whether Back and Forward lead anywhere. */
   canBack?: boolean
   canForward?: boolean
+  /** Nothing fits beside the tree: the detail is a drawer over it. */
+  narrow?: boolean
 }>()
 const emit = defineEmits<{
   close: []
@@ -101,8 +104,21 @@ const KIND: Record<EventKind, string> = {
 </script>
 
 <template>
-  <aside class="side-pane">
-    <div class="side-pane__head">
+  <component
+    :is="narrow ? RDialog : 'aside'"
+    v-bind="
+      narrow
+        ? {
+            open: true,
+            title: detail ? titleOf(detail.memory.text) : id,
+            placement: 'right',
+            closeLabel: 'Close',
+          }
+        : { class: 'side-pane', 'aria-label': 'Memory' }
+    "
+    @update:open="emit('close')"
+  >
+    <div class="side-pane__head" :class="narrow && 'min-h-0 px-0 pb-2'">
       <RButton
         variant="ghost"
         size="sm"
@@ -139,19 +155,23 @@ const KIND: Record<EventKind, string> = {
       <span class="ml-2 font-mono text-xs text-text-3 max-md:hidden">{{ id }}</span>
       <RButton :copy="id" label="Copy id" copied-label="Copied" size="sm" variant="ghost" />
       <span class="ml-auto" aria-hidden="true" />
-      <!-- Below 768px the detail covers the table, so there is nothing to show it in. -->
+      <!-- As a drawer the detail covers the tree, so there is nothing to show it in. -->
       <RButton
-        class="max-md:hidden"
+        v-if="!narrow"
         variant="ghost"
         size="sm"
         icon="i-jannchie-locate"
         label="Show in the tree"
         @click="emit('reveal', 'm:' + id)"
       />
-      <RButton variant="ghost" size="sm" icon="ri ri-x" label="Close" @click="emit('close')" />
+      <RButton v-if="!narrow" variant="ghost" size="sm" icon="ri ri-x" label="Close" @click="emit('close')" />
     </div>
 
-    <div v-if="detail" class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-2">
+    <div
+      v-if="detail"
+      class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 pb-2"
+      :class="!narrow && 'px-4'"
+    >
       <nav class="breadcrumb breadcrumb--sm breadcrumb--wrap" aria-label="Path">
         <ol>
           <li v-for="crumb in crumbs" :key="crumb.path">
@@ -170,7 +190,7 @@ const KIND: Record<EventKind, string> = {
       <span v-if="detail.memory.endedAt" class="chip chip--sm num">ended {{ detail.memory.endedAt }}</span>
     </div>
 
-    <div v-if="detail" class="side-pane__body flex flex-col gap-6">
+    <div v-if="detail" class="flex flex-col gap-6" :class="!narrow && 'side-pane__body'">
       <form class="flex flex-col gap-2" @submit.prevent="save">
         <textarea
           ref="area"
@@ -261,5 +281,5 @@ const KIND: Record<EventKind, string> = {
         </ol>
       </section>
     </div>
-  </aside>
+  </component>
 </template>

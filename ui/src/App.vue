@@ -4,9 +4,8 @@ import {
   RConfirmHost,
   RMenuHost,
   RResizeHandle,
-  RSegmented,
+  RSidebar,
   RToastHost,
-  type SegmentedOption,
   useScheme,
   useToast,
   vTooltip,
@@ -22,12 +21,17 @@ import StatsView from "./StatsView.vue"
 useScheme()
 
 type View = "Memories" | "Sessions" | "Stats"
-const views: (SegmentedOption<View> & { icon: string })[] = [
+const views: { value: View; label: string; icon: string }[] = [
   { value: "Memories", label: "Memories", icon: "i-jannchie-brain" },
   { value: "Sessions", label: "Sessions", icon: "i-jannchie-history" },
   { value: "Stats", label: "Stats", icon: "i-jannchie-chart-column" },
 ]
-const view = ref<View | null>("Memories")
+const view = ref<View>("Memories")
+/** Below 768px the views are chosen in the sidebar's drawer, which a button closes itself. */
+function show(next: View, close: () => void) {
+  view.value = next
+  close()
+}
 const sidebar = ref(248)
 const file = ref("")
 const release = ref<{ version: string; newer?: string }>()
@@ -72,7 +76,7 @@ onUnmounted(() => {
 
 <template>
   <div class="shell" :style="{ '--sidebar-w': `${sidebar}px` }">
-    <aside class="shell__side">
+    <RSidebar v-slot="{ close }" label="Navigation" close-label="Close">
       <div class="h-9 px-3 flex shrink-0 items-center">
         <span class="text-[0.9375rem] font-medium">mmem</span>
       </div>
@@ -85,7 +89,7 @@ onUnmounted(() => {
           :icon="item.icon"
           class="justify-start"
           :aria-current="view === item.value ? 'page' : undefined"
-          @click="view = item.value"
+          @click="show(item.value, close)"
         >
           {{ item.label }}
         </RButton>
@@ -105,16 +109,19 @@ onUnmounted(() => {
           file
         }}</span>
       </div>
-    </aside>
+    </RSidebar>
 
-    <RResizeHandle v-model="sidebar" label="Sidebar width" :min="184" :max="480" storage-key="mmem:sidebar" />
+    <RResizeHandle
+      v-model="sidebar"
+      label="Sidebar width"
+      :min="184"
+      :max="480"
+      :default-width="248"
+      :snap="16"
+      storage-key="mmem:sidebar"
+    />
 
     <main class="shell__panel flex flex-col">
-      <!-- Below 768px the sidebar is gone: the views are chosen here instead. -->
-      <div class="shrink-0 px-[var(--page-pad)] pt-3 md:hidden">
-        <RSegmented v-model="view" :options="views" label="View" wide />
-      </div>
-
       <div v-if="!hasToken" class="empty-state flex-1">
         <span class="empty-icon"><span class="i-jannchie-key" aria-hidden="true" /></span>
         <p class="empty-title">No access token</p>

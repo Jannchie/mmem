@@ -12,8 +12,8 @@ importers:
         specifier: ^0.22.0
         version: 0.22.0
       '@roku-ui/vue':
-        specifier: 1.0.0-alpha.11
-        version: 1.0.0-alpha.11(@jannchie/iconify-json@0.22.0)(unocss@66.14.0(@oxc-project/types@0.162.0)(cac@7.1.1)(rolldown@1.5.0)(srvx@1.0.10)(vite@8.4.4(@types/node@24.19.5)(jiti@2.7.0)))(vue@3.5.47(typescript@6.0.3))
+        specifier: 1.0.0-alpha.14
+        version: 1.0.0-alpha.14(@jannchie/iconify-json@0.22.0)(unocss@66.14.0(@oxc-project/types@0.162.0)(cac@7.1.1)(rolldown@1.5.0)(srvx@1.0.10)(vite@8.4.4(@types/node@24.19.5)(jiti@2.7.0)))(vue@3.5.47(typescript@6.0.3))
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.5
@@ -343,8 +343,8 @@ packages:
   '@quansync/fs@1.1.0':
     resolution: {integrity: sha512-qAPG/t3HqML1TlN7sY/pTbEjzFVAKsMjNNMGheyDosro+kT4iw2KCUoHcVdmliwWjorm4elZbgNQyU2eD97eDg==}
 
-  '@roku-ui/vue@1.0.0-alpha.11':
-    resolution: {integrity: sha512-f+qg44yNTAIS6hi2SQkSP8kh59j8uMyxSMBUi0k4xfnsV7GbWJ8Jsg6umHdpEMJl/OoCCqC2f4Ml8QTUGD+92w==}
+  '@roku-ui/vue@1.0.0-alpha.14':
+    resolution: {integrity: sha512-jlP3dm+ulAnLkeEnviyaL6FtJ3QYsQCqS7e4h/pV7AqHME9UkPEp87YNej0G80/OPjpI9KfJfaQK2K33r746Ag==}
     hasBin: true
     peerDependencies:
       '@jannchie/iconify-json': '>=0.21.0'
@@ -1185,7 +1185,7 @@ snapshots:
     dependencies:
       quansync: 1.0.0
 
-  '@roku-ui/vue@1.0.0-alpha.11(@jannchie/iconify-json@0.22.0)(unocss@66.14.0(@oxc-project/types@0.162.0)(cac@7.1.1)(rolldown@1.5.0)(srvx@1.0.10)(vite@8.4.4(@types/node@24.19.5)(jiti@2.7.0)))(vue@3.5.47(typescript@6.0.3))':
+  '@roku-ui/vue@1.0.0-alpha.14(@jannchie/iconify-json@0.22.0)(unocss@66.14.0(@oxc-project/types@0.162.0)(cac@7.1.1)(rolldown@1.5.0)(srvx@1.0.10)(vite@8.4.4(@types/node@24.19.5)(jiti@2.7.0)))(vue@3.5.47(typescript@6.0.3))':
     dependencies:
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:

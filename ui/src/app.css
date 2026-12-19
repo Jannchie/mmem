@@ -4,53 +4,6 @@
  * its own. Look the library up with `npx roku docs`; check this folder with `npx roku check ui/src`.
  */
 
-/* A row of a table that opens the detail beside the list. The library fills a row only under the pointer;
-   this one stays filled while its detail is open. */
-.open-row {
-  cursor: pointer;
-}
-
-table tbody tr.open-row--open > td {
-  background: var(--fill-active);
-}
-
-/* The head of a table that scrolls under it. */
-.sticky-head th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--surface);
-}
-
-/* Below 768px nothing fits beside the tree: the detail covers it. */
-@media (max-width: 767px) {
-  .side-pane {
-    position: fixed;
-    inset: 0;
-    z-index: 20;
-    width: auto !important;
-    background: var(--surface);
-  }
-}
-
-/* One figure of the store, on a panel. */
-.stat {
-  padding: 0.875rem 1rem;
-}
-
-.stat__label {
-  font-size: 0.75rem;
-  color: var(--text-3);
-}
-
-.stat__value {
-  margin-top: 0.125rem;
-  font-size: 1.0625rem;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-}
-
 /* Counts per day as columns: one colour, the height is the figure. */
 .bars {
   display: flex;

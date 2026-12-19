@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { vTooltip } from "@roku-ui/vue"
+import { RButton, useSidebar, vTooltip } from "@roku-ui/vue"
 import { computed, ref, watch } from "vue"
 
 import { api, rev, type Stats, titleOf } from "./api"
 
 const stats = ref<Stats>()
+const sidebar = useSidebar()
 watch(rev, async () => (stats.value = await api.stats()), { immediate: true })
 
 const days = computed(() => [...(stats.value?.perDay ?? [])].reverse())
@@ -22,6 +23,7 @@ const tiles = computed(() => [
     <div class="page">
       <header class="page-header">
         <div class="page-header__title">
+          <RButton class="shell__menu" icon="i-jannchie-menu" label="Menu" size="sm" @click="sidebar.show" />
           <h1 class="page-title">Stats</h1>
         </div>
       </header>
