@@ -1,5 +1,11 @@
 # mmem
 
+<p>
+  <a href="https://harl.jannchie.com/u/jannchie?project=mmem"><img src="https://harl.jannchie.com/badge/jannchie/tokens.svg?project=mmem&amp;range=all" alt="Harness Tokens"></a>
+  <a href="https://harl.jannchie.com/u/jannchie?project=mmem"><img src="https://harl.jannchie.com/badge/jannchie/cost.svg?project=mmem&amp;range=all" alt="Harness Cost"></a>
+  <a href="https://harl.jannchie.com/u/jannchie?project=mmem"><img src="https://harl.jannchie.com/badge/jannchie/hours.svg?project=mmem&amp;range=all" alt="Harness Time"></a>
+</p>
+
 Minimal memory shared by your agents. Claude Code, Codex and your own harnesses read and write one SQLite
 database; the model decides what is worth remembering, and each session is told when something it saw
 has changed.
