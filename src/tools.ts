@@ -53,7 +53,11 @@ export const TOOLS = [
           description:
             "True when it holds everywhere in this space, not only in the current project or persona.",
         },
-        replaces: { type: "string", description: "Id of the memory this one supersedes." },
+        replaces: {
+          type: "string",
+          description:
+            "Id of the memory this one supersedes. The new one takes its place, on its path unless global is set.",
+        },
       },
       required: ["text"],
       additionalProperties: false,

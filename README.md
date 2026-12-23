@@ -30,7 +30,9 @@ Requires Node 22.16 or later.
 
 A memory's first line is its title: one sentence that stands on its own, with the words someone will
 search for. Lists and searches show titles; the lines after it are read when the model opens the memory.
-The map takes at most 12,000 characters (`MMEM_MAP_CHARS`, or `mapChars` on a `Session`; 0 for none).
+What a session is given at its start takes at most 9,500 characters (`MMEM_CHARS`), because agents cut longer
+hook output: its own titles first, then the map in the room left (`MMEM_MAP_CHARS`, or `mapChars` on a
+`Session`, limits the map further; 0 for none).
 
 ## Claude Code
 
@@ -51,7 +53,8 @@ claude mcp add --scope user mmem -- mmem mcp --no-instructions
 }
 ```
 
-Without hooks, `mmem mcp` alone also works: the memory goes in the server instructions.
+Without hooks, `mmem mcp` alone also works: the memory goes in the server instructions. Claude Code cuts
+those at 4,096 characters, so give the server `MMEM_CHARS=4000`.
 
 ## Codex
 
@@ -63,8 +66,9 @@ command = "mmem"
 args = ["mcp", "--no-instructions"]
 ```
 
-`~/.codex/hooks.json`: the same two hooks as above. Codex passes its session and workspace with every tool
-call, so one server keeps projects apart.
+`~/.codex/hooks.json`: the same two hooks as above, with `"additionalContextLimit": 0` beside `command` in
+the first. Codex otherwise cuts hook output at about 2,500 tokens; mmem keeps to its own limit. Codex passes
+its session and workspace with every tool call, so one server keeps projects apart.
 
 ## Spaces, personas, projects
 

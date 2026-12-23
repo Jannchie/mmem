@@ -122,7 +122,7 @@ function api(
         source: "ui",
       })
     case "POST /api/move":
-      return store.move(ids(body.ids), String(body.path ?? ""), "ui")
+      return store.move(ids(body.ids), String(body.path ?? ""))
     case "POST /api/forget":
       return store.forget(ids(body.ids))
     case "POST /api/restore":

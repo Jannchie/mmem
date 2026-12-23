@@ -62,7 +62,7 @@ test("a briefing lists every title of the session's own paths, and titles only",
   assert.ok(text.indexOf(long.id) < text.indexOf(wide.id))
 })
 
-test("past its allowance, the session's own list keeps the most relevant and says how many are left out", () => {
+test("past the allowance, the session's own list keeps the most relevant and says how many are left out", () => {
   const here = locate({})
   for (let day = 1; day <= 20; day++)
     t.store.add({ path: "default", text: `fact number ${day} of twenty`, createdAt: `2026-01-${pad(day)}` })
@@ -70,7 +70,8 @@ test("past its allowance, the session's own list keeps the most relevant and say
   assert.equal(all.here[0]!.memories.length, 20)
   assert.equal(all.moreHere, 0)
 
-  const tight = Store.open({ db: t.db, hereChars: 600 })!
+  const fixed = renderContext(here, { here: [], moreHere: 0, map: [], mapped: [] }).length
+  const tight = Store.open({ db: t.db, chars: fixed + 600 })!
   const cut = tight.briefing(here)
   const kept = cut.here[0]!.memories
   assert.ok(kept.length > 0 && kept.length < 20)
@@ -83,6 +84,7 @@ test("past its allowance, the session's own list keeps the most relevant and say
   assert.match(text, new RegExp(`… ${cut.moreHere} more here`))
   const lines = text.split("\n").filter((line) => line.startsWith("- [") || line.startsWith("… "))
   assert.ok(lines.join("\n").length < 600)
+  assert.ok(text.length <= fixed + 600)
 
   // A memory recalled lately counts as recent, whenever it was written.
   const oldest = all.here[0]!.memories.at(-1)!
@@ -186,7 +188,9 @@ test("the map keeps to its allowance: names for a quarter of it, a title for eve
   )
 
   // With room for everything offered, nothing is left out.
-  const roomy = readMap(t.store.briefing(here, { mapChars: 100_000 }))
+  const large = Store.open({ db: t.db, chars: 100_000 })!
+  const roomy = readMap(large.briefing(here))
+  large.close()
   assert.equal(roomy.morePaths, 0)
   assert.ok(roomy.paths.every((entry) => entry.titles.length === 3 && entry.more === 1))
   // A line that does not fit is not printed: with room for no name, only the count of paths; with room
@@ -199,6 +203,32 @@ test("the map keeps to its allowance: names for a quarter of it, a title for eve
     assert.deepEqual([none.map, none.mapped], [[], []])
     assert.equal(mapOf(renderContext(here, none)), "")
   }
+})
+
+test("a whole briefing keeps to 9,500 characters: the session's own titles first, the map in what is left", () => {
+  const here = locate({ cwd: repo("app") })
+  const fill = (path: string, count: number) => {
+    for (let n = 1; n <= count; n++)
+      t.store.add({
+        path,
+        text: `note ${n} of ${path}, with a title about as long as titles are ${"x".repeat(40)}`,
+      })
+  }
+  fill("default", 10)
+  fill("default/app", 20)
+  for (let n = 1; n <= 40; n++) fill(`default/project-${n}`, 4)
+  const note = "A note from the host."
+  const some = t.store.briefing(here, { note })
+  assert.equal(some.moreHere, 0)
+  assert.ok(some.mapped.length > 0)
+  const size = renderContext(here, some, note).length
+  assert.ok(size <= 9500 && size > 9000, `${size} characters`)
+
+  // Too many of its own: they take all the room, and the block still keeps to it.
+  fill("default/app", 200)
+  const full = t.store.briefing(here, { note })
+  assert.ok(full.moreHere > 0)
+  assert.ok(renderContext(here, full, note).length <= 9500)
 })
 
 test("the same database gives the same briefing, whoever opens it", () => {

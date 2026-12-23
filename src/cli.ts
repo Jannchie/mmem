@@ -32,7 +32,8 @@ Options:
   --no-instructions     mcp: leave the memory out of the server's instructions
 
 Database: MMEM_DB, default ~/.mmem/memory.db
-Room for the map of other paths in a briefing: MMEM_MAP_CHARS characters, default 12000`
+Room for what a session is given at its start: MMEM_CHARS characters, default 9500;
+of those at most MMEM_MAP_CHARS for the map of other paths, default all that is left`
 
 let parsed
 try {
@@ -139,8 +140,17 @@ else
       break
     case "purge":
       withStore((store) => {
-        store.purge(rest)
-        console.log(`Purged ${rest.map((id) => `[${id}]`).join(" ")}.`)
+        if (rest.length === 0) {
+          console.error("Purge what? mmem purge <id>...")
+          process.exitCode = 1
+          return
+        }
+        const purged = store.purge(rest)
+        if (purged.length > 0) console.log(`Purged ${purged.map((id) => `[${id}]`).join(" ")}.`)
+        if (purged.length < rest.length) {
+          console.error(`${rest.length - purged.length} of ${rest.length} ids name no memory.`)
+          process.exitCode = 1
+        }
       })
       break
     case "update": {

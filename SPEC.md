@@ -35,7 +35,7 @@ meta (key, value)             -- 'rev' = global revision
 ```
 
 A memory's text is immutable. Editing, moving and merging end the old memories and insert one new memory
-whose id they point to through `ended_by`. Deleting for good (`purge`) is for people only.
+whose id they point to through `ended_by`; one that only moves keeps its `created_at` and `source`. Deleting for good (`purge`) is for people only.
 
 `meta.rev` grows by one on every write.
 
@@ -66,7 +66,8 @@ replaced by `-`.
   submodules are their own), or the working directory's name outside git. The home directory is no
   workspace, and neither is the root of a file system: a session there stands at the persona, or the
   space. Two directories of the same name are one workspace.
-- `remember` writes at the session's path, or at the space root with `global`. `forget` and `replaces`
+- `remember` writes at the session's path, or at the space root with `global`; with `replaces` and not
+  `global`, at the path of the memory it replaces. `forget` and `replaces`
   reach the session's own path and its ancestors only.
 - Reading reaches the whole space: a briefing maps it, `recall` searches and opens anywhere in it. Nothing
   reads another space.
@@ -106,13 +107,16 @@ Elsewhere in this space, most recently active first, a few titles each. …
 </mmem>
 ```
 
+The whole block keeps to an allowance of 9,500 characters (`MMEM_CHARS`, or the host's option), since hosts cut
+longer hook output. What is fixed in it comes off first, then **Here**, then **Elsewhere** gets what is left.
+
 - **Here**: every live memory at the session's path and its ancestors, root path first, most relevant
-  first within a path, as `- [id] date title (source)`. Allowance 40,000 characters of such lines; past it,
-  the most relevant across those paths are kept and one line says how many are left out.
+  first within a path, as `- [id] date title (source)`. When they do not
+  all fit, the most relevant across those paths are kept and one line says how many are left out.
 - **Elsewhere**: the other paths of the space that hold live memories, ordered by their most relevant
   memory, then by path. Each offers its 3 most relevant memories, then up to 2 others with the highest
-  `recall_count` above zero, as `[id] title`. Allowance 12,000 characters (`MMEM_MAP_CHARS`, or the host's
-  option; 0 for no map), counted over every line below the first with its line end; a line that does not
+  `recall_count` above zero, as `[id] title`. Its allowance is the room left, or less when limited
+  (`MMEM_MAP_CHARS`, or the host's option; 0 for no map), counted over every line below the first with its line end; a line that does not
   fit is not printed:
   1. Path lines `- path (live count)` are taken in order until they would pass a quarter of the allowance;
      the paths left out are counted in a last line, `… N more paths: …`.
@@ -138,8 +142,10 @@ ended. Recorded as `opened`.
 without the space is taken from it). The query is turned into terms: each run of letters and digits
 (keeping `_ . + # -` inside it) of two characters or more, lowercased; and each pair of neighbouring
 characters in a run of Han, kana or Hangul (a lone such character is a term by itself); a query that
-gives no term is looked for as written, piece by piece between spaces. Every memory in
-scope is scored: a term held anywhere in its lowercased text adds `ln(1 + N / n)`, where N is the number
+gives no term is looked for as written, piece by piece between spaces. A term of letters and digits is held
+where it begins a word if it has three or four characters, where it is a whole word if it has fewer, and
+anywhere if it has more; a term of Han, kana or Hangul anywhere. Every memory in
+scope is scored: a term held in its lowercased text adds `ln(1 + N / n)`, where N is the number
 of memories in scope and n how many hold the term; twice that when the title holds it. Memories scoring
 above zero come best first, ties most relevant first, at most 20. The first 5 are recorded as `recalled`,
 the rest as `shown`. With none, the answer names the terms and the scope.
@@ -151,7 +157,9 @@ written in between. Recorded as `shown`.
 
 `ended: true` includes ended memories in a search or a list.
 
-Search results and lists show memories as `- [id] date title (source)`, grouped under `## path` headings.
+Search results show memories best first, as `- path: [id] date title (source)`, and end by saying how many
+more matched. Lists show them as `- [id] date title (source)`, grouped under `## path` headings. An id is
+taken with or without its brackets.
 
 **Similar memories** after `remember`: the new title's terms are scored over the titles of the live
 memories of the whole space; up to 3 others reaching 0.12 of the new memory's own score are shown as

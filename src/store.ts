@@ -5,8 +5,8 @@ import { dirname, join, resolve } from "node:path"
 import type { DatabaseSync, StatementSync } from "node:sqlite"
 
 import { type Location, normalizePath, visiblePaths } from "./location.ts"
-import { hereLine, hereMore, type MapOffer, renderMap } from "./render.ts"
-import { firstLine, searchTerms } from "./title.ts"
+import { hereLine, hereMore, MAP_INTRO, type MapOffer, renderContext, renderMap } from "./render.ts"
+import { firstLine, searchTerms, termMatcher } from "./title.ts"
 
 export type Memory = {
   id: string
@@ -81,10 +81,10 @@ export type StoreOptions = {
   db?: string
   /** Home directory for the default location. */
   home?: string
-  /** Characters the map of other paths may take. Default `MMEM_MAP_CHARS`, then 12,000; 0 for no map. */
+  /** Characters a whole briefing may take. Default `MMEM_CHARS`, then 9,500. */
+  chars?: number
+  /** Of those, at most this many for the map of other paths. Default `MMEM_MAP_CHARS`, then all that is left; 0 for no map. */
   mapChars?: number
-  /** Characters the titles of the session's own paths may take. Default 40,000. */
-  hereChars?: number
 }
 
 /** Which memories to read: a `Filter` without what orders and cuts them. */
@@ -94,8 +94,8 @@ export class MemoryError extends Error {}
 
 const SCHEMA_VERSION = 2
 
-const MAP_CHARS = 12_000
-const HERE_CHARS = 40_000
+/** Claude Code hands a model at most 10,000 characters of a hook's output, and past that only the first 2,000. */
+const BRIEFING_CHARS = 9_500
 
 /** How many memories a search gives, and a page of a list. */
 const SEARCH_LIMIT = 20
@@ -138,8 +138,8 @@ export class Store {
   readonly file: string
   private readonly db: DatabaseSync
   private readonly statements = new Map<string, StatementSync>()
+  private readonly chars: number
   private readonly mapChars: number
-  private readonly hereChars: number
 
   /** Opens the database, or returns `undefined` when memory is off (no file) and `create` is not set. */
   static open(options: StoreOptions & { create?: boolean } = {}): Store | undefined {
@@ -154,8 +154,8 @@ export class Store {
   private constructor(file: string, options: StoreOptions) {
     this.file = file
     // Like MMEM_DB, the environment chooses for every host alike; what the caller passes wins.
-    this.mapChars = options.mapChars ?? size(process.env.MMEM_MAP_CHARS) ?? MAP_CHARS
-    this.hereChars = options.hereChars ?? HERE_CHARS
+    this.chars = options.chars ?? size(process.env.MMEM_CHARS) ?? BRIEFING_CHARS
+    this.mapChars = options.mapChars ?? size(process.env.MMEM_MAP_CHARS) ?? Infinity
     // Loaded here rather than imported, so importing mmem asks nothing of a runtime without SQLite.
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
     this.db = new DatabaseSync(file, { timeout: 5000 })
@@ -180,8 +180,9 @@ export class Store {
     return Number(this.sql("SELECT value FROM meta WHERE key = 'rev'").get()!.value)
   }
 
+  /** A memory by its id, also as it is shown: in brackets. */
   get(id: string): Memory | undefined {
-    const row = this.sql("SELECT * FROM memories WHERE id = ?").get(id)
+    const row = this.sql("SELECT * FROM memories WHERE id = ?").get(bare(id))
     return row === undefined ? undefined : toMemory(row)
   }
 
@@ -194,25 +195,33 @@ export class Store {
   }
 
   /**
-   * What a session starting at `location` is given: every title of its own paths, and a map of the rest
-   * of its space, each within its allowance; `mapChars` is the map's for this once. The same database
-   * gives the same briefing.
+   * What a session starting at `location` is given, cut so that all of it as `renderContext` prints it, with
+   * the `note` if any, keeps to the allowance: the titles of its own paths first, then in what room is left
+   * a map of the rest of its space. `mapChars` is the map's own limit for this once. The same database gives
+   * the same briefing.
    */
-  briefing(location: Location, options: { mapChars?: number } = {}): Briefing {
+  briefing(location: Location, options: { mapChars?: number; note?: string } = {}): Briefing {
     const paths = visiblePaths(location)
+    const empty = renderContext(location, { here: [], moreHere: 0, map: [], mapped: [] }, options.note)
+    // Each path's heading takes its name, `## `, a line end and the blank line after its list.
+    let room = this.chars - empty.length - sum(paths, (path) => path.length + 6)
     // Its own paths: all of them, or the most relevant that fit, with room kept to say that some are left out.
     const own = this.rows({ paths })
     let kept = own.length
-    if (sum(own, (memory) => hereLine(memory).length + 1) > this.hereChars) {
-      let room = this.hereChars - hereMore(own.length).length - 1
+    const whole = sum(own, (memory) => hereLine(memory).length + 1)
+    if (whole <= room) room -= whole
+    else {
+      room -= hereMore(own.length).length + 2
       kept = 0
       for (const memory of own) {
-        room -= hereLine(memory).length + 1
-        if (room < 0) break
+        const cost = hereLine(memory).length + 1
+        if (cost > room) break
+        room -= cost
         kept++
       }
     }
-    const map = this.map(location, options.mapChars ?? this.mapChars)
+    room -= MAP_INTRO.length + 3
+    const map = this.map(location, Math.min(room, options.mapChars ?? this.mapChars))
     return {
       here: byPath(paths, own.slice(0, kept)),
       moreHere: own.length - kept,
@@ -262,7 +271,11 @@ export class Store {
    * marked as having seen the database as it is now. Starting is the one write every session makes, so it
    * is also where the event log is kept from growing: sessions long unseen go, with their events.
    */
-  startSession(session: string, location: Location, options: { mapChars?: number } = {}): Briefing {
+  startSession(
+    session: string,
+    location: Location,
+    options: { mapChars?: number; note?: string } = {},
+  ): Briefing {
     return this.transaction(() => {
       const before = new Date(Date.now() - SESSION_DAYS * 86_400_000).toISOString()
       this.sql("DELETE FROM memory_events WHERE session IN (SELECT id FROM sessions WHERE seen_at < ?)").run(
@@ -281,32 +294,32 @@ export class Store {
 
   /** One memory of the location's space, whole. For a session it counts as a use of the memory. */
   read(location: Location, id: string, session?: string): Memory {
-    const memory = this.get(id.trim())
+    const memory = this.get(id)
     if (memory === undefined || !inSpace(memory.path, location.space))
-      throw new MemoryError(`No memory [${id.trim()}] in this space. Use recall with a query to find it.`)
+      throw new MemoryError(`No memory [${bare(id)}] in this space. Use recall with a query to find it.`)
     if (session !== undefined) this.record(session, [memory], "opened")
     return memory
   }
 
   /**
    * Searches the location's whole space, or `path` and what is below it. For a session, the best matches
-   * count as recalled and the rest as shown. `terms` are what was looked for and `scope` where.
+   * count as recalled and the rest as shown. `more` counts the matches left out, `terms` are what was looked
+   * for and `scope` where.
    */
   search(
     location: Location,
     input: { query: string; path?: string; ended?: boolean; session?: string },
-  ): { memories: Memory[]; terms: string[]; scope: string } {
+  ): { memories: Memory[]; more: number; terms: string[]; scope: string } {
     const scope = input.path === undefined ? location.space : this.within(location, input.path)
     const terms = searchTerms(input.query)
-    const memories = this.ranked(this.scan({ below: scope, ended: input.ended }), terms)
-      .slice(0, SEARCH_LIMIT)
-      .map(({ memory }) => memory)
+    const found = this.ranked(this.scan({ below: scope, ended: input.ended }), terms)
+    const memories = found.slice(0, SEARCH_LIMIT).map(({ memory }) => memory)
     if (input.session !== undefined)
       this.transaction(() => {
         this.record(input.session!, memories.slice(0, RECALLED), "recalled")
         this.record(input.session!, memories.slice(RECALLED), "shown")
       })
-    return { memories, terms, scope }
+    return { memories, more: found.length - memories.length, terms, scope }
   }
 
   /**
@@ -339,9 +352,11 @@ export class Store {
     location: Location,
     input: { text: string; global?: boolean; replaces?: string; session?: string; source?: string },
   ): { memory: Memory; duplicate: boolean; replaced?: Memory; similar: Memory[] } {
+    // What replaces a memory holds where that one did, unless it is said to hold everywhere.
+    const old = input.replaces === undefined ? undefined : this.get(input.replaces)
     const written = this.write({
       text: input.text,
-      path: input.global === true ? location.space : location.path,
+      path: input.global === true ? location.space : (old?.path ?? location.path),
       ends: input.replaces === undefined ? [] : [input.replaces],
       visible: visiblePaths(location),
       source: input.source,
@@ -393,10 +408,16 @@ export class Store {
     return this.write({ ...input, ends: [] })
   }
 
-  /** Moves memories to `path`, each as a new memory with the same text, in one transaction. */
+  /**
+   * Moves memories to `path`, each as a new memory with the same text, date and writer, in one transaction.
+   * `source` is for those that name no writer.
+   */
   move(ids: string[], path: string, source?: string): Memory[] {
     return this.transaction(() =>
-      ids.map((id) => this.write({ text: this.live(id).text, path, ends: [id], source }).memory),
+      ids.map((id) => {
+        const { text, createdAt, source: writer = source } = this.live(id)
+        return this.write({ text, createdAt, path, ends: [id], source: writer }).memory
+      }),
     )
   }
 
@@ -410,14 +431,16 @@ export class Store {
     })
   }
 
-  /** Deletes memories for good: text and events. */
-  purge(ids: string[]) {
-    this.transaction(() => {
-      for (const id of ids) {
+  /** Deletes memories for good: text and events. Gives the ids of those there were. */
+  purge(ids: string[]): string[] {
+    return this.transaction(() => {
+      const purged = ids.flatMap((id) => this.get(id)?.id ?? [])
+      for (const id of purged) {
         this.sql("DELETE FROM memories WHERE id = ?").run(id)
         this.sql("DELETE FROM memory_events WHERE memory_id = ?").run(id)
       }
-      this.bump()
+      if (purged.length > 0) this.bump()
+      return purged
     })
   }
 
@@ -525,12 +548,13 @@ export class Store {
     const texts = memories.map((memory) => memory.text.toLowerCase())
     const scores = memories.map(() => 0)
     for (const term of terms) {
-      const holds = texts.map((text) => text.includes(term))
+      const has = termMatcher(term)
+      const holds = texts.map(has)
       const count = holds.filter(Boolean).length
       if (count === 0) continue
       const weight = Math.log(1 + memories.length / count)
       holds.forEach((held, index) => {
-        if (held) scores[index]! += titles[index]!.includes(term) ? weight * 2 : weight
+        if (held) scores[index]! += has(titles[index]!) ? weight * 2 : weight
       })
     }
     return memories
@@ -683,7 +707,7 @@ export class Store {
       (visible !== undefined && !visible.includes(memory.path))
     )
       throw new MemoryError(
-        `No live memory [${id}] here: it may have changed, or live on another path. Use recall to see the current ones.`,
+        `No live memory [${bare(id)}] here: it may have changed, or live on another path. Use recall to see the current ones.`,
       )
     return memory
   }
@@ -881,6 +905,11 @@ function conditions(scope: Scope): { where: string[]; args: string[] } {
   if (scope.ended !== true) where.push("m.ended_at IS NULL")
   if (scope.unused === true) where.push("m.recall_count = 0")
   return { where, args }
+}
+
+/** An id without the brackets it is shown in. */
+function bare(id: string): string {
+  return id.trim().replace(/^\[|\]$/g, "")
 }
 
 function inSpace(path: string, space: string): boolean {

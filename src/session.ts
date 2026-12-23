@@ -1,6 +1,7 @@
 import { text } from "./host.ts"
 import { type Location } from "./location.ts"
 import {
+  foundLine,
   renderChanges,
   renderContext,
   renderGrouped,
@@ -32,7 +33,7 @@ export class Session {
       id: string
       location: Location
       source?: string
-      /** Characters the map of other paths may take in this session's briefings. Default: the store's. */
+      /** At most this many characters for the map of other paths in this session's briefings. Default: the store's. */
       mapChars?: number
     },
   ) {
@@ -49,7 +50,7 @@ export class Session {
    * compaction.
    */
   start(note?: string): string {
-    const briefing = this.store.startSession(this.id, this.location, { mapChars: this.mapChars })
+    const briefing = this.store.startSession(this.id, this.location, { mapChars: this.mapChars, note })
     return renderContext(this.location, briefing, note)
   }
 
@@ -125,7 +126,7 @@ export class Session {
         lines.push(
           "",
           "Similar memories. Replace or forget one of yours that this makes outdated; one on another path saying the same means the point holds beyond here, and belongs in a memory saved with global.",
-          ...result.similar.map((memory) => `- ${memory.path}: ${renderMemory(memory)}`),
+          ...result.similar.map(foundLine),
         )
       return lines.join("\n")
     }

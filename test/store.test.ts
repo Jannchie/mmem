@@ -81,6 +81,31 @@ test("replacing ends the old memory and keeps the chain", () => {
   assert.throws(() => t.store.remember(here, { text: "again", replaces: old.id }), MemoryError)
 })
 
+test("a replacement stays where the memory it replaces was, unless it is global", () => {
+  const here = locate({ cwd: repo("app") })
+  const rule = t.store.remember(here, { text: "format with prettier", global: true }).memory
+  // An id is taken as it is shown, brackets and all.
+  const fixed = t.store.remember(here, { text: "format with oxfmt", replaces: ` [${rule.id}] ` }).memory
+  assert.equal(fixed.path, "default")
+  const local = t.store.remember(here, { text: "answer in Chinese" }).memory
+  assert.equal(local.path, "default/app")
+  const wider = t.store.remember(here, { text: "answer in Chinese", replaces: local.id, global: true })
+  assert.equal(wider.memory.path, "default")
+  session("s", here).call("forget", { id: `[${fixed.id}]` })
+  assert.equal(t.store.get(fixed.id)!.endedBy, "forget")
+})
+
+test("a moved memory keeps its date and who wrote it", () => {
+  const old = t.store.add({
+    path: "default/x",
+    text: "alpha",
+    createdAt: "2026-03-01",
+    source: "codex",
+  }).memory
+  const [moved] = t.store.move([old.id], "default/y", "ui")
+  assert.deepEqual([moved!.createdAt, moved!.source], ["2026-03-01", "codex"])
+})
+
 test("the same text twice is one memory, from a model or a person", () => {
   const here = locate({})
   const first = t.store.remember(here, { text: "uses oxfmt" })
@@ -167,7 +192,7 @@ test("a session runs the model's tool calls and answers in text", () => {
   assert.match(saved.text, /^Saved at default: \[\w{6}\] \d{4}-\d\d-\d\d tests run with vitest$/)
   const id = /\[(\w{6})\]/.exec(saved.text)![1]!
 
-  assert.match(s.call("recall", { query: "vitest" }).text, new RegExp(`^## default\n- \\[${id}\\]`))
+  assert.match(s.call("recall", { query: "vitest" }).text, new RegExp(`^- default: \\[${id}\\]`))
   assert.deepEqual(s.call("forget", { id }), { text: `Forgot [${id}] tests run with vitest`, isError: false })
   assert.equal(s.call("forget", { id }).isError, true)
   assert.deepEqual(s.call("recall"), { text: "No memories found.", isError: false })
@@ -207,7 +232,8 @@ test("purge deletes the text, its search entry and its events", () => {
   const here = locate({})
   const memory = t.store.remember(here, { text: "secret thing to delete" }).memory
   session("s", here).start()
-  t.store.purge([memory.id])
+  assert.deepEqual(t.store.purge(["nope00"]), [])
+  assert.deepEqual(t.store.purge([memory.id]), [memory.id])
   assert.equal(t.store.get(memory.id), undefined)
   assert.deepEqual(t.store.list({ query: "secret", ended: true }), [])
   assert.deepEqual(t.store.sessionEvents("s"), [])

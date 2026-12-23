@@ -33,10 +33,10 @@ test("recall with a query searches the whole space, the best match first; path n
 
   // A phrase with no spaces in it still finds what shares its words, and ranks what shares more higher.
   const found = s.call("recall", { query: "用什么图标库" }).text
-  assert.match(found, new RegExp(`^## default/taoda\n- \\[${icons.id}\\] .*\n\n## default/code\n- \\[`))
+  assert.match(found, new RegExp(`^- default/taoda: \\[${icons.id}\\] .*\n- default/code: \\[`))
   assert.doesNotMatch(found, /another space/)
 
-  assert.match(s.call("recall", { query: "图标", path: "code" }).text, /^## default\/code\n.*20px$/)
+  assert.match(s.call("recall", { query: "图标", path: "code" }).text, /^- default\/code: .*20px$/)
   assert.match(s.call("recall", { query: "vitest", path: "*" }).text, /tests run with vitest/)
   assert.match(s.call("recall", { query: "vitest", path: "tavern" }).text, /No memories hold/)
 })
@@ -50,8 +50,37 @@ test("a search reads the detail too, and shows titles", () => {
   const found = session("s", here).call("recall", { query: "oxfmt formatter" }).text
   assert.equal(
     found,
-    `## default/hatago\n- [${memory.id}] ${memory.createdAt} Vue 模板里不要写多语句内联事件处理 (+2 lines)`,
+    `- default/hatago: [${memory.id}] ${memory.createdAt} Vue 模板里不要写多语句内联事件处理 (+2 lines)`,
   )
+})
+
+test("a short word is found where it begins a word, one of two letters as a whole word, a longer one anywhere", () => {
+  const here = locate({})
+  const texts = [
+    "build the suite",
+    "ui用卡片",
+    "OAuth login",
+    "authors file",
+    "useHotkey for keys",
+    "uid 1000",
+  ]
+  for (const text of texts) t.store.add({ path: "default", text })
+  const found = (query: string) => t.store.search(here, { query }).memories.map((memory) => memory.text)
+  assert.deepEqual(found("ui"), ["ui用卡片"])
+  assert.deepEqual(found("auth"), ["authors file"])
+  assert.deepEqual(found("hotkey"), ["useHotkey for keys"])
+})
+
+test("search results keep their rank across paths, and say how many more matched", () => {
+  const here = locate({})
+  t.store.add({ path: "default/a", text: "redis cache timeout limit" })
+  t.store.add({ path: "default/b", text: "redis cache timeout" })
+  for (let n = 1; n <= 23; n++) t.store.add({ path: "default/a", text: `redis note ${n}` })
+  const lines = session("s", here).call("recall", { query: "redis cache timeout limit" }).text.split("\n")
+  assert.match(lines[0]!, /^- default\/a: .* timeout limit$/)
+  assert.match(lines[1]!, /^- default\/b: .* redis cache timeout$/)
+  assert.equal(lines.length, 21)
+  assert.match(lines[20]!, /^… 5 more matched/)
 })
 
 test("a word in the title counts for more than the same word in the detail", () => {
@@ -92,7 +121,7 @@ test("only the five best matches of a search count as recalled; the rest are sho
     t.store.add({ path: "default", text: `kubernetes note ${n}${n <= 2 ? " about ingress" : ""}` })
   const s = session("s", here)
   const found = s.call("recall", { query: "kubernetes ingress" }).text
-  assert.equal(found.split("\n").filter((line) => line.startsWith("- [")).length, 7)
+  assert.equal(found.split("\n").filter((line) => line.startsWith("- default: [")).length, 7)
   assert.deepEqual(kinds("s"), [...Array(5).fill("recalled"), "shown", "shown"])
   const counted = t.store.list({ below: "default" }).filter((memory) => memory.recallCount === 1)
   assert.equal(counted.length, 5)
@@ -291,7 +320,7 @@ test("mmem search prints what recall would find", () => {
     })
   assert.match(
     run("vitest", "jest"),
-    /^## default\/app\n- \[\w{6}\] 2026-02-03 tests run with vitest \(\+1 line\)\n$/,
+    /^- default\/app: \[\w{6}\] 2026-02-03 tests run with vitest \(\+1 line\)\n$/,
   )
   assert.equal(
     run("vitest", "--path", "lib"),

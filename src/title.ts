@@ -72,3 +72,18 @@ export function searchTerms(query: string): string[] {
     for (const piece of query.toLowerCase().split(/\s+/)) if (piece !== "") terms.add(piece)
   return [...terms].slice(0, 64)
 }
+
+/**
+ * Whether lowercased text holds a search term. A short word is found by chance inside others (`ui` in
+ * `build`, `port` in `support`), so one of up to four characters must begin a word, and one of up to two
+ * must be the whole of it. Longer ones, and Chinese, Japanese or Korean, are found anywhere.
+ */
+export function termMatcher(term: string): (text: string) => boolean {
+  if (term.length > 4 || CJK.test(term)) return (text) => text.includes(term)
+  const inWord = (char: string | undefined) => char !== undefined && WORD.test(char) && !CJK.test(char)
+  return (text) => {
+    for (let at = text.indexOf(term); at >= 0; at = text.indexOf(term, at + 1))
+      if (!inWord(text[at - 1]) && (term.length > 2 || !inWord(text[at + term.length]))) return true
+    return false
+  }
+}

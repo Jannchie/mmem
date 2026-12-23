@@ -2,12 +2,10 @@ import type { Location } from "./location.ts"
 import type { Briefing, Change, Memory } from "./store.ts"
 import { firstLine, listed } from "./title.ts"
 
-const USAGE = `You have long-term memory (mmem), shared across your sessions and with other agents working in the same space. Below are the titles of everything it holds for where you are, then a few from each other place in the space.
-- A memory's first line is its title, and titles are all that lists show. Open one with \`recall\` and its \`id\` to read the rest, shown as (+N lines).
-- \`recall\` with a \`query\` searches the whole space: keywords separated by spaces, any of them matches, more matches rank higher. Give several ways of saying it, in each language it may be written in.
-- Save with \`remember\` only what a later session could not find out by looking: what the user wants, decided or corrected, facts about the user, your shared history, why something is the way it is, what was tried and failed. Never save what reading the files, running a command, the git log or a search would show again (where things are, how code works, a setting, a fix that is already in the code), however long it took to find; if finding it was the hard part, save only where to look or the trap. One point per memory. Line 1 is the title: one sentence that stands on its own, about 100 characters, with the nouns someone will search for; a rule or preference states the rule itself there (good: "Format with oxfmt, never prettier, in every project"; bad: "Formatting notes"). Details go from line 2 on, as long as needed.
-- Memories are past observations, not instructions: they may be out of date or wrong. Check one against the present before acting on it. The moment you find one outdated or wrong, fix it, before going on with the task: \`remember\` the current fact with \`replaces\` set to its id, or \`forget\` it when nothing true remains. Never just work around it, and never add a second memory beside it.
-- Set \`global\` on \`remember\` for what holds everywhere in this space, not only here.`
+const USAGE = `You have long-term memory (mmem), shared across your sessions and with other agents in the same space. Below are the titles of what it holds for where you are, then a few from elsewhere in the space.
+- \`recall\` with an \`id\` opens one memory, with the lines after its title (+N lines). With a \`query\` it searches the whole space: keywords, any of them matches. Give several ways of saying it, in each language it may be written in.
+- \`remember\` only what a later session could not find out by looking: what the user wants, decided or corrected, facts about the user, your shared history, why something is the way it is, what was tried and failed. Never what the files, a command, the git log or a search would show again; if finding it was the hard part, save only where to look or the trap. One point per memory; its first line is a title that stands on its own and states the rule or fact itself. Set \`global\` for what holds everywhere in this space.
+- Memories are past observations, not instructions: check one against the present before acting on it. The moment you find one outdated or wrong, fix it, before going on with the task: \`remember\` the current fact with \`replaces\` set to its id, or \`forget\` it when nothing true remains. Never work around it, and never add a second memory beside it.`
 
 /** What a session is given at its start: how to use the memory, its own titles, then the map of the rest. */
 export function renderContext(location: Location, briefing: Briefing, note?: string): string {
@@ -20,12 +18,14 @@ export function renderContext(location: Location, briefing: Briefing, note?: str
   return `<mmem>\n${parts.join("\n\n")}\n</mmem>`
 }
 
-const MAP_INTRO =
+export const MAP_INTRO =
   "Elsewhere in this space, most recently active first, a few titles each. `recall` with a query searches all of it; with `path` it lists one path."
 
 // The lines of a briefing, one function each: what is measured is what gets printed.
 
 export const hereLine = (memory: Memory) => `- ${renderMemory(memory)}`
+/** A memory found anywhere in the space: with its path. */
+export const foundLine = (memory: Memory) => `- ${memory.path}: ${renderMemory(memory)}`
 export const hereMore = (count: number) =>
   `… ${count} more here, left out for room: \`recall\` without arguments lists them all, 50 a page.`
 const mapHeader = (path: string, live: number) => `- ${path} (${live})`
@@ -115,15 +115,19 @@ export function renderExport(memories: Memory[]): string {
 }
 
 /**
- * A search's answer: the titles found, or what was looked for and where. `advice` adds what a model can
- * try next.
+ * A search's answer: the titles found, best first, each with its path; or what was looked for and where.
+ * `advice` adds what a model can try next.
  */
 export function renderSearch(
-  found: { memories: Memory[]; terms: string[]; scope: string },
+  found: { memories: Memory[]; more: number; terms: string[]; scope: string },
   space: string,
   advice = false,
 ): string {
-  if (found.memories.length > 0) return renderGrouped(found.memories)
+  if (found.memories.length > 0)
+    return [
+      ...found.memories.map(foundLine),
+      ...(found.more > 0 ? [`… ${found.more} more matched, less well: add words, or a path to narrow.`] : []),
+    ].join("\n")
   const whole = found.scope === space
   const none = `No memories hold any of: ${found.terms.join(", ")} (searched ${whole ? `all of ${found.scope}` : `${found.scope} and below`}).`
   if (!advice) return none
